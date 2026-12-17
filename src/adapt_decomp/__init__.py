@@ -1,4 +1,4 @@
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 
 from adapt_decomp.decomposition import Decomposition, DecompositionConfig, DecompositionResult
 from adapt_decomp.cbss import CBSS, CBSSConfig, CBSSResult
