@@ -14,9 +14,9 @@ From the repository root, with the `adapt_decomp` environment active,
 
 | Stage | Tasks |
 |---|---|
-| `calibrate` | One per recording: `CBSS(...).decompose()` on the first 5 s, then `select_supervised(roa_th=0.9)`. A recording with no matched unit gets an empty table and nothing to apply. |
+| `calibrate` | One per recording: `Decomposition.from_config(...).decompose()` (CBSS or SCD, from `calibration.method`) on the first 5 s, then `select_supervised(roa_th=0.9)`. A recording with no matched unit gets an empty table and nothing to apply. |
 | `search` | One per search: `optimize_adapt_decomp` on the pool, its recordings' calibrations with the EMG and ground truth after the calibration window (`PooledDatasetMemory`). |
-| `apply` | One per (config, recording): `AdaptDecomp.from_calibration(...).process_data()` after the calibration window, CBSS's own output prepended over it, then SIL and per-unit RoA. The configs are the fixed baseline and each search's winner: from the search's outputs, or else the published one in `results/<version>/configs/`. |
+| `apply` | One per (config, recording): `AdaptDecomp.from_calibration(...).process_data()` after the calibration window, the calibration's own output prepended over it, then SIL and per-unit RoA. The configs are the fixed baseline and each search's winner: from the search's outputs, or else the published one in `results/<version>/configs/`. |
 | `collect` | Gathers the scores into `benchmarks/fdsi/results/<version>/`, scoring any saved result that has none yet (e.g. downloaded). It works on a partial run. |
 
 Options:
@@ -35,12 +35,16 @@ recompute an output, delete it. Changing a setting means a new experiment: give 
 `version`, so its outputs and results never mix with the old ones. Outputs are written to a
 temporary name and renamed into place, so an interrupted task leaves nothing behind.
 
+`calibration.method` (`cbss` or `scd`) picks the calibration method: `calib_config` holds the
+fields every method shares, `method_config.<method>` its own. To compare methods, run each
+under its own `version` (e.g. `v1.2.0-cbss`, `v1.2.0-scd`) and set `previous` to the other.
+
 ## Outputs and results
 
 Under `data/fdsi_benchmark/outputs/<version>/`, git-ignored:
 
 ```text
-calibration/<sub>/<stub>_cbss.pkl, _cbss_units.csv         the CBSSResult and its units
+calibration/<sub>/<stub>_<method>.h5, _<method>_units.csv  the DecompositionResult and its units
 searches/<name>/trials.csv, best_config.yaml                every trial (the chosen one marked), the winner
 results/<config>/<sub>/<stub>.npz, _units.csv               spikes, sources and matched gt_unit; the scores
 ```

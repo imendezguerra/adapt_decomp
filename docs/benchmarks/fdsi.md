@@ -10,7 +10,7 @@ The benchmark contains five notebooks, each a stage shown on one recording and t
 them, with its results:
 
 0. [Dataset](fdsi/0_dataset.ipynb): Description and visualisation of the dataset.
-1. [Calibration](fdsi/1_calibrate.ipynb): CBSS on the first 5 s of every recording, a steady
+1. [Calibration](fdsi/1_calibrate.ipynb): CBSS (or SCD, `calibration.method`) on the first 5 s of every recording, a steady
    hold, keeping the units that match a simulated motor unit (`select_supervised(roa_th=0.9)`).
 2. [Search](fdsi/2_search.ipynb): the adaptation's hyperparameters (`wh_learning_rate`,
    `sv_learning_rate`, `centroid_momentum`) tuned on a pool of three recordings (subject 1,

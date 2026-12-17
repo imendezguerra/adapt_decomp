@@ -22,7 +22,8 @@ def cfg(tmp_path):
     cfg["data_root"] = str(tmp_path / "data")
     cfg["outputs"], cfg["results"] = tmp_path / "outputs", tmp_path / "results"
     cfg["grid"]["conditions"] = ["triangular-ramp40s", "staircase"]
-    cfg["calibration"]["cbss_config"].update(ext_fact=8, search_iter=15)
+    cfg["calibration"]["calib_config"]["ext_fact"] = 8
+    cfg["calibration"]["method_config"]["cbss"]["search_iter"] = 15
     cfg["pool"]["conditions"] = ["triangular-ramp40s"]  # one recording: the search runs in-process
     cfg["search"].update(n_trials=1, n_jobs=1, n_cores=1)
     cfg["searches"] = {"sv_mean": cfg["searches"]["sv_mean"]}

@@ -44,3 +44,17 @@ def test_the_config_labels_its_branches_and_names_existing_results():
     trials = pd.read_csv(report.RESULTS_ROOT / cfg["version"] / "trials.csv")
     assert (trials.groupby("search")["chosen"].sum() == 1).all()  # one chosen trial per search
     assert set(trials["search"]) == set(cfg["searches"])
+
+
+@pytest.mark.parametrize("method", ["cbss", "scd"])
+def test_calib_config_builds_the_chosen_method_with_the_shared_fields(method):
+    if method == "scd":
+        pytest.importorskip("scd")  # the scd extra
+    cfg = pipeline.load_config()
+    cfg["calibration"]["method"] = method
+    config = pipeline.calib_config(cfg)
+    assert config.method == method
+    assert config.ext_fact == cfg["calibration"]["calib_config"]["ext_fact"]
+    assert pipeline.calibration_path(cfg, pipeline.recordings(cfg)[0]).name.endswith(
+        f"_{method}.h5"
+    )

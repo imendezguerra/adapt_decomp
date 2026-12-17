@@ -22,7 +22,7 @@ ROA_COLUMNS: Tuple[str, ...] = (
     "roa_last_iso",
 )
 # The headline RoA of every unit: the whole recording, the calibration window included
-# (roa_after_cal leaves out the window CBSS fitted itself)
+# (roa_after_cal leaves out the window the calibration fitted itself)
 ROA_METRIC = "roa_full"
 ROA_PCT = f"{ROA_METRIC}_pct"
 PHASES: Dict[str, str] = {

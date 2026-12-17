@@ -25,7 +25,7 @@ from loguru import logger
 from threadpoolctl import threadpool_limits
 
 import adapt_decomp
-from adapt_decomp import CBSS, AdaptDecomp, CBSSConfig, CBSSResult
+from adapt_decomp import AdaptDecomp, Decomposition, DecompositionConfig, DecompositionResult
 from adapt_decomp.adaptation import AdaptConfig
 from adapt_decomp.adaptation.optimize import (
     DEFAULT_PARAM_SPACE,
@@ -127,9 +127,19 @@ def cal_end(cfg: Dict[str, Any]) -> int:
     return int(cfg["grid"]["cal_duration_s"] * cfg["grid"]["fs"])
 
 
-def cbss_config(cfg: Dict[str, Any]) -> CBSSConfig:
-    """The calibration's CBSSConfig."""
-    return CBSSConfig(**cfg["calibration"]["cbss_config"])
+def calib_config(cfg: Dict[str, Any]) -> DecompositionConfig:
+    """The calibration's config: the shared fields plus those of its method (e.g. CBSSConfig).
+
+    Args:
+        cfg (Dict[str, Any]): The benchmark config.
+
+    Returns:
+        DecompositionConfig: The subclass that calibration.method names.
+    """
+    calib = cfg["calibration"]
+    method = calib["method"]
+    own = calib.get("method_config", {}).get(method) or {}
+    return DecompositionConfig.from_dict({"method": method, **calib["calib_config"], **own})
 
 
 def _adapt_config(path: Union[str, Path], overrides: Dict[str, Any]) -> AdaptConfig:
@@ -195,9 +205,10 @@ def config_label(cfg: Dict[str, Any], branch: str) -> str:
 # Output paths
 
 
-def calibration_path(cfg: Dict[str, Any], rec: Recording, suffix: str = ".pkl") -> Path:
-    """A calibration's CBSSResult (.pkl) or per-unit metrics (_units.csv)."""
-    return cfg["outputs"] / "calibration" / rec.sub / f"{rec.stub}_cbss{suffix}"
+def calibration_path(cfg: Dict[str, Any], rec: Recording, suffix: str = ".h5") -> Path:
+    """A calibration's DecompositionResult (.h5) or per-unit metrics (_units.csv)."""
+    method = cfg["calibration"]["method"]
+    return cfg["outputs"] / "calibration" / rec.sub / f"{rec.stub}_{method}{suffix}"
 
 
 def search_dir(cfg: Dict[str, Any], name: str) -> Path:
@@ -235,9 +246,10 @@ class _one_thread:
 
 
 def calibrate_one(cfg: Dict[str, Any], rec: Recording) -> None:
-    """Calibrate one recording with CBSS and keep the units matching its ground truth.
+    """Calibrate one recording with the configured method and keep the units matching its
+    ground truth.
 
-    Writes the CBSSResult and its per-unit metrics; a recording without any matching unit
+    Writes the DecompositionResult and its per-unit metrics; a recording without any matching unit
     gets an empty metrics table, and nothing to apply.
     """
     units_path = calibration_path(cfg, rec, "_units.csv")
@@ -252,7 +264,9 @@ def calibrate_one(cfg: Dict[str, Any], rec: Recording) -> None:
 
     # Calibrate, then keep the units matching a ground-truth unit with RoA >= supervised_roa_th
     with _one_thread():
-        result = CBSS(cbss_config(cfg)).decompose(emg_calib, np.arange(n_cal) / grid["fs"])
+        result = Decomposition.from_config(calib_config(cfg)).decompose(
+            emg_calib, np.arange(n_cal) / grid["fs"]
+        )
     try:
         result = result.select_supervised(
             gt_bin,
@@ -270,12 +284,12 @@ def calibrate_one(cfg: Dict[str, Any], rec: Recording) -> None:
     _atomic(units_path, lambda p: units.to_csv(p, index=False))
 
 
-def _calibration(cfg: Dict[str, Any], rec: Recording) -> Optional[CBSSResult]:
+def _calibration(cfg: Dict[str, Any], rec: Recording) -> Optional[DecompositionResult]:
     """A recording's calibration, None if it kept no unit."""
     if not calibration_path(cfg, rec, "_units.csv").exists():
         raise FileNotFoundError(f"{rec.stub} is not calibrated yet: run the calibrate stage.")
     path = calibration_path(cfg, rec)
-    return CBSSResult.load(path) if path.exists() else None
+    return DecompositionResult.load(path) if path.exists() else None
 
 
 def search_one(cfg: Dict[str, Any], name: str) -> None:
@@ -298,7 +312,7 @@ def search_one(cfg: Dict[str, Any], name: str) -> None:
         pool[rec.cond] = PooledDatasetMemory(
             emg=torch.from_numpy(emg[n_cal:].copy()),
             calibration=calibration,
-            calib_config=cbss_config(cfg),
+            calib_config=calib_config(cfg),
             gt_paired_bin=gt[n_cal:],
         )
 
@@ -350,12 +364,12 @@ def apply_one(cfg: Dict[str, Any], branch: str, rec: Recording) -> None:
     with _one_thread():
         adapter = AdaptDecomp.from_calibration(
             calibration=calibration,
-            calib_config=cbss_config(cfg),
+            calib_config=calib_config(cfg),
             adapt_config=applied_config(cfg, branch),
         )
         outputs = adapter.process_data(emg[n_cal:])
 
-    # The whole recording: CBSS's own spikes and sources over the calibration window, then these
+    # The whole recording: the calibration's own spikes and sources over its window, then these
     spikes = np.concatenate([np.asarray(calibration.spikes), outputs.spikes.numpy()])
     sources = np.concatenate([np.asarray(calibration.sources), outputs.sources.numpy()])
 

@@ -19,7 +19,11 @@ grid:
   tol_spike_ms: 2.0        # Spike-alignment tolerance of every RoA (ms)
 
 calibration:
-  cbss_config: {fs: 2048, ext_fact: 10, sil_th: 0.9, random_seed: 42, ica_iter: 300, search_iter: 300, save_emg: true, device: cpu}
+  method: cbss             # cbss | scd (needs the scd extra): picks method_config below
+  calib_config: {fs: 2048, ext_fact: 10, random_seed: 42, save_emg: true, device: cpu}   # Shared DecompositionConfig fields
+  method_config:           # Each method's own fields (CBSSConfig, SCDConfig)
+    cbss: {sil_th: 0.9, ica_iter: 300, search_iter: 300}
+    scd: {}
   supervised_roa_th: 0.9   # Keep only units matching a ground-truth unit with RoA >= this
 
 pool:                      # The recordings every search runs on
@@ -55,6 +59,7 @@ quick:                     # --quick: a check of the whole pipeline in ~20 min o
     conditions: [staircase, triangular-ramp40s, triangular-ramp10s, triangular-ramp5s]
     snr_levels: [30]
   calibration:
-    cbss_config: {ica_iter: 100, search_iter: 40}
+    method_config:
+      cbss: {ica_iter: 100, search_iter: 40}
   search:
     n_trials: 4

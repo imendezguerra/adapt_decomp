@@ -9,7 +9,7 @@ from typing import Dict
 import numpy as np
 import pandas as pd
 
-from adapt_decomp import CBSSResult
+from adapt_decomp import DecompositionResult
 from adapt_decomp.spikes import compare_paired_spikes
 from adapt_decomp.utils import load_emg, load_gt
 
@@ -200,11 +200,11 @@ def _labels(rec: Recording, n_units: int) -> Dict[str, list]:
     return {k: [v] * n_units for k, v in labels.items()}
 
 
-def calibration_unit_metrics(calibration: CBSSResult, rec: Recording) -> pd.DataFrame:
+def calibration_unit_metrics(calibration: DecompositionResult, rec: Recording) -> pd.DataFrame:
     """Per-unit metrics of one calibration: its ground-truth match, RoA, SIL and CoV-ISI.
 
     Args:
-        calibration (CBSSResult): The calibration, narrowed by select_supervised.
+        calibration (DecompositionResult): The calibration, narrowed by select_supervised.
         rec (Recording): Its recording.
 
     Returns:
