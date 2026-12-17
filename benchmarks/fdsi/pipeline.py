@@ -12,6 +12,7 @@ import copy
 import os
 import shutil
 import subprocess
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -539,7 +540,16 @@ def run(
         selected = selected[index * chunk : (index + 1) * chunk]
     logger.info(f"{stage}: {len(selected)} task(s) under {cfg['outputs']}")
     if n_workers > 1 and stage in ("calibrate", "apply"):
-        Parallel(n_jobs=n_workers)(delayed(_run_task)(cfg, stage, t) for t in selected)
+        done = Parallel(n_jobs=n_workers, return_as="generator")(
+            delayed(_run_task)(cfg, stage, t) for t in selected
+        )
     else:
-        for task in selected:
-            _run_task(cfg, stage, task)
+        done = (_run_task(cfg, stage, t) for t in selected)
+
+    # Progress, one line per finished task (in task order when run in parallel)
+    start = time.perf_counter()
+    for i, (task, _) in enumerate(zip(selected, done), start=1):
+        parts = task if isinstance(task, tuple) else (task,)
+        label = " ".join(p.stub if isinstance(p, Recording) else str(p) for p in parts)
+        elapsed = (time.perf_counter() - start) / 60
+        logger.info(f"{stage}: {i}/{len(selected)} done ({label}), {elapsed:.1f} min")
