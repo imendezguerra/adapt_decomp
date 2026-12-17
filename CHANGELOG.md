@@ -64,7 +64,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
   the PBS Pro array-job scripts share. One `config.yaml` declares the experiment, with a
   `quick` section for a 20-minute check; a task is skipped when its output exists. Its
   `calibration.method` picks CBSS or SCD (shared fields in `calib_config`, each method's own in
-  `method_config`), and calibrations are saved as `<stub>_<method>.h5`. Each search
+  `method_config`), and calibrations are saved as `<stub>_<method>.h5`; `config_scd.yaml`
+  names `config.yaml` as its `base` and runs SCD as its own version (`v2.0.0-scd`), a control
+  with CBSS's SIL threshold and search budget (`acceptance_silhouette`, `max_iterations`),
+  compared with CBSS in `5_scd_v_cbss_calib.ipynb`; `pbs/submit.sh --config` submits any
+  config. Each search
   is seeded with the `neuromotion` preset's values, runs its trials one at a time and uses every
   core available (`n_cores`). Applied results are saved as their spikes, sources and
   ground-truth match (`.npz`), enough to recompute every score. `collect` writes each version's

@@ -37,7 +37,13 @@ temporary name and renamed into place, so an interrupted task leaves nothing beh
 
 `calibration.method` (`cbss` or `scd`) picks the calibration method: `calib_config` holds the
 fields every method shares, `method_config.<method>` its own. To compare methods, run each
-under its own `version` (e.g. `v1.2.0-cbss`, `v1.2.0-scd`) and set `previous` to the other.
+under its own `version` and set `previous` to the other: `config_scd.yaml` does this for SCD,
+naming `config.yaml` as its `base` and overriding only `version`, `previous`,
+`calibration.method` and SCD's own unit acceptance and search budget, matched to CBSS's
+(`scd_kwargs`: `acceptance_silhouette: 0.9`, `max_iterations: 300`). Its calibration runs on
+the GPU (`device: cuda`, deterministic as it is seeded); with `--workers`, every worker shares
+it, so a few workers are enough. The searches and applications stay on the CPU.
+[5. SCD vs CBSS calibration](5_scd_v_cbss_calib.ipynb) compares the two.
 
 ## Outputs and results
 
@@ -80,6 +86,7 @@ bash benchmarks/fdsi/pbs/submit.sh --dry-run    # print the qsub commands
 bash benchmarks/fdsi/pbs/submit.sh              # calibrate -> search -> apply -> collect
 bash benchmarks/fdsi/pbs/submit.sh --from apply # resubmit from a stage
 bash benchmarks/fdsi/pbs/submit.sh --quick      # the quick check
+bash benchmarks/fdsi/pbs/submit.sh --config benchmarks/fdsi/config_scd.yaml   # SCD calibration
 ```
 
 [`submit.sh`](https://github.com/imendezguerra/adapt_decomp/blob/main/benchmarks/fdsi/pbs/submit.sh)

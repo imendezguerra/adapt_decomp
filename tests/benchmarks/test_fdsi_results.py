@@ -60,3 +60,31 @@ def test_calib_config_builds_the_chosen_method_with_the_shared_fields(method):
     assert pipeline.calibration_path(cfg, pipeline.recordings(cfg)[0]).name.endswith(
         f"_{method}.h5"
     )
+
+
+def test_a_config_with_a_base_overrides_only_its_own_values():
+    base = pipeline.load_config()
+    scd = pipeline.load_config(pipeline.DEFAULT_CONFIG.parent / "config_scd.yaml")
+    assert scd["calibration"]["method"] == "scd"
+    assert scd["previous"] == base["version"]  # compared with the CBSS run of the release
+    assert scd["version"] == f"{base['version']}-scd"
+    assert scd["calibration"]["calib_config"] == base["calibration"]["calib_config"]
+    for key in ("grid", "pool", "search", "searches"):
+        assert scd[key] == base[key]
+    quick = pipeline.load_config(pipeline.DEFAULT_CONFIG.parent / "config_scd.yaml", quick=True)
+    assert quick["version"] == f"{base['version']}-scd-quick"
+    assert quick["grid"] == pipeline.load_config(quick=True)["grid"]
+
+
+def test_the_scd_control_matches_cbss_unit_acceptance_and_search_budget():
+    pytest.importorskip("scd")  # the scd extra
+    path = pipeline.DEFAULT_CONFIG.parent / "config_scd.yaml"
+    for quick in (False, True):
+        cbss = pipeline.calib_config(pipeline.load_config(quick=quick))
+        scd = pipeline.calib_config(pipeline.load_config(path, quick=quick))
+        assert scd.method == "scd"
+        assert scd.device == "cuda"  # the calibration only: adaptation is set to the CPU
+        assert scd.scd_kwargs == {
+            "acceptance_silhouette": cbss.sil_th,
+            "max_iterations": cbss.search_iter,
+        }

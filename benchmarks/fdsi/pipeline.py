@@ -66,11 +66,21 @@ def _path(value: Union[str, Path]) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def _read_config(path: Path) -> Dict[str, Any]:
+    """A config YAML merged over its "base" config, if it names one."""
+    with open(path, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    base = cfg.pop("base", None)
+    return _merge(_read_config(path.parent / base), cfg) if base else cfg
+
+
 def load_config(path: Union[str, Path] = DEFAULT_CONFIG, quick: bool = False) -> Dict[str, Any]:
     """Load the benchmark config.
 
     Args:
-        path (Union[str, Path], optional): The config YAML. Defaults to config.yaml.
+        path (Union[str, Path], optional): The config YAML. Defaults to config.yaml. A "base"
+            key names another config (relative to this file) whose values this one overrides,
+            e.g. a version that changes only the calibration method.
         quick (bool, optional): Apply its quick section, a small run to check the pipeline,
             written under "<version>-quick". Defaults to False.
 
@@ -78,8 +88,7 @@ def load_config(path: Union[str, Path] = DEFAULT_CONFIG, quick: bool = False) ->
         Dict[str, Any]: The config, plus "outputs" (<outputs_root>/<version>) and "results"
         (<results_root>/<version>) as absolute paths.
     """
-    with open(path, encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+    cfg = _read_config(Path(path))
     quick_section = cfg.pop("quick", {})
     if quick:
         cfg = _merge(cfg, quick_section)

@@ -24,6 +24,9 @@ them, with its results:
    with the motor unit it tracks and by its silhouette (SIL).
 4. [Results](fdsi/4_results.ipynb): the gains over no adaptation, by contraction, noise level,
    pool and held-out recordings and phase, and against the previous version.
+5. [SCD vs CBSS calibration](fdsi/5_scd_v_cbss_calib.ipynb): a control, the whole benchmark
+   again with SCD as the calibration (`config_scd.yaml`: the same preprocessing, unit selection,
+   search effort and adaptation searches), compared with CBSS from calibration to adaptation.
 
 [`config.yaml`](https://github.com/imendezguerra/adapt_decomp/blob/main/benchmarks/fdsi/config.yaml)
 declares the whole experiment.

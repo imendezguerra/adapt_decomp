@@ -4,18 +4,20 @@
 # outputs exist return at once, so resubmitting is safe.
 #
 # From the repository root, with the adapt_decomp environment active:
-#   bash benchmarks/fdsi/pbs/submit.sh [--from STAGE] [--quick] [--dry-run]
+#   bash benchmarks/fdsi/pbs/submit.sh [--config PATH] [--from STAGE] [--quick] [--dry-run]
 set -euo pipefail
 
-FROM=calibrate; QUICK=; DRY_RUN=0
+FROM=calibrate; QUICK=; DRY_RUN=0; CONFIG=benchmarks/fdsi/config.yaml
 while [ $# -gt 0 ]; do
     case "$1" in
+        --config) CONFIG="$2"; shift 2 ;;
         --from) FROM="$2"; shift 2 ;;
         --quick) QUICK=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
-        *) echo "Unknown argument: $1 (expected --from, --quick or --dry-run)" >&2; exit 1 ;;
+        *) echo "Unknown argument: $1 (expected --config, --from, --quick or --dry-run)" >&2; exit 1 ;;
     esac
 done
+if [ ! -f "$CONFIG" ]; then echo "No config file: $CONFIG" >&2; exit 1; fi
 
 # Resources per stage (edit for your cluster): cores, memory, walltime, tasks per subjob. A search
 # uses every core it gets (a 100-trial search takes ~3 h on 12); its random start-up trials run
@@ -34,11 +36,11 @@ for line in "${RESOURCES[@]}"; do
     read -r stage ncpus mem walltime chunk <<< "$line"
     if [ "$stage" = "$FROM" ]; then started=1; fi
     if [ "$started" = 0 ]; then continue; fi
-    n=$(python -m benchmarks.fdsi "$stage" --count ${QUICK:+--quick})
+    n=$(python -m benchmarks.fdsi "$stage" --config "$CONFIG" --count ${QUICK:+--quick})
     n=$(( (n + chunk - 1) / chunk ))
     # ompthreads too: PBS Pro sets NCPUS from it, and a site may default it to 1
     args=(-N "fdsi_${stage}" -l "select=1:ncpus=${ncpus}:ompthreads=${ncpus}:mem=${mem}"
-          -l "walltime=${walltime}" -v "STAGE=${stage},CHUNK=${chunk},QUICK=${QUICK}")
+          -l "walltime=${walltime}" -v "STAGE=${stage},CHUNK=${chunk},QUICK=${QUICK},CONFIG=${CONFIG}")
     log="${LOG_DIR}/fdsi_${stage}_${SUBMITTED}"
     if [ "$n" -gt 1 ]; then args+=(-J "0-$((n - 1))" -o "${log}.^array_index^.log"); else args+=(-o "${log}.log"); fi
     if [ -n "$previous" ]; then args+=(-W "depend=afterok:${previous}"); fi

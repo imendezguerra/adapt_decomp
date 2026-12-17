@@ -6,4 +6,4 @@ eval "$("$HOME/miniforge3/bin/conda" shell.bash hook)"
 conda activate adapt_decomp
 set -euo pipefail
 cd "$PBS_O_WORKDIR"
-python -m benchmarks.fdsi "$STAGE" --chunk "${CHUNK:-1}" ${QUICK:+--quick}
+python -m benchmarks.fdsi "$STAGE" --config "${CONFIG:-benchmarks/fdsi/config.yaml}" --chunk "${CHUNK:-1}" ${QUICK:+--quick}

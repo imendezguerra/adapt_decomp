@@ -1,0 +1,23 @@
+# The FDSI benchmark with SCD calibration, a control for the CBSS run of the same release:
+# config.yaml with these values replaced, so preprocessing, unit selection and the adaptation
+# searches are the same, and compared with it through `previous`.
+#   python -m benchmarks.fdsi STAGE --config benchmarks/fdsi/config_scd.yaml
+#   bash benchmarks/fdsi/pbs/submit.sh --config benchmarks/fdsi/config_scd.yaml
+
+base: config.yaml
+version: v2.0.0-scd
+previous: v2.0.0
+calibration:
+  method: scd
+  method_config:
+    # SCD's own unit acceptance and search budget, matched to CBSS's sil_th and search_iter.
+    # acceptance_silhouette applies to SCD's native sources during its search; the
+    # reconstructed units are not filtered on SIL again (CBSS's sil_th applies to its final ones)
+    # The calibration runs on the GPU (deterministic kernels, as it is seeded); the searches and
+    # applications stay on the CPU (search.overrides, fixed_config), as for CBSS
+    scd: {device: cuda, scd_kwargs: {acceptance_silhouette: 0.9, max_iterations: 300}}
+
+quick:
+  calibration:
+    method_config:
+      scd: {scd_kwargs: {max_iterations: 40}}   # as the quick CBSS search_iter
