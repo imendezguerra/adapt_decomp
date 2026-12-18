@@ -23,7 +23,11 @@ ARCHIVES: Dict[str, Tuple[str, str, float]] = {
     "fdsi_example-data": ("10.5281/zenodo.25392999", "fdsi_example/data", 0.07),
     "neuromotion-data": ("10.5281/zenodo.22880910", "neuromotion/data", 1.64),
     "fdsi_benchmark-data": ("10.5281/zenodo.22882346", "fdsi_benchmark/data", 10.35),
-    "fdsi_benchmark-outputs-v2.0.0": ("", "fdsi_benchmark/outputs/v2.0.0", 4.36),
+    "fdsi_benchmark-outputs-v2.0.0": (
+        "10.5281/zenodo.25392938",
+        "fdsi_benchmark/outputs/v2.0.0",
+        4.36,
+    ),
 }
 
 app = typer.Typer(help="Download the adapt_decomp datasets from Zenodo.")
@@ -173,10 +177,12 @@ def list_archives() -> None:
     Returns:
         None
     """
+    name_width = max(len(name) for name in ARCHIVES)
+    folder_width = max(len(unpacks_to) for _, unpacks_to, _ in ARCHIVES.values())
     for name, (doi, unpacks_to, size_gb) in ARCHIVES.items():
         print(
-            f"{name:<24}{_format_size(size_gb):>8}  ->  data/{unpacks_to:<24}"
-            f"{doi or '(not published yet)'}"
+            f"{name:<{name_width}}  {_format_size(size_gb):>7}  ->  "
+            f"data/{unpacks_to:<{folder_width}}  {doi or '(not published yet)'}"
         )
 
 
