@@ -132,27 +132,69 @@ unchanged image). This is why results must go to a mounted folder.
 
 ### Step 1. `environment.runtime.yaml`: what to install
 
-`environment.yaml` is the development environment: pytest, mkdocs, wandb and an editable install
-(`-e .`) that needs a checkout. The image needs only its `# Runtime` block.
+This file is a trimmed copy of `environment.yaml`: it keeps what the package needs to run, and
+drops the tools only used to develop it.
 
-Create the file with this start, then copy across every other pin of that block, **except
-`wandb`**, which is an optional extra:
+1. **Copy the file:**
+    ```powershell
+    Copy-Item environment.yaml environment.runtime.yaml
+    ```
+2. **Delete what the image doesn't need:**
+
+    | Delete | Why |
+    |---|---|
+    | The comment block at the top | It describes the development environment |
+    | `wandb` | Optional: only used to log searches |
+    | Everything from `# Dev` to the end | Testing, linting and docs tools, SCD, and `-e .`, which installs from the source folder; the image installs the wheel instead |
+
+3. **Add `libblas=*=*openblas`** under `pip`. `libblas` does the matrix maths and comes in several
+   builds (MKL, OpenBLAS...). The format is `name=version=build`: any version, but the OpenBLAS
+   build. Without it, conda chooses, and may choose differently on Intel and ARM.
+
+The result (if `environment.yaml` has newer pins, use those):
 
 ```yaml
 # Runtime pins for the container image, copied from environment.yaml
 name: adapt_decomp
-channels: [conda-forge, nodefaults]
+channels:
+  - conda-forge
+  - nodefaults
 dependencies:
   - python=3.12.3
   - pip
-  - libblas=*=*openblas    # one math library on both architectures, chosen explicitly
+  - libblas=*=*openblas    # one math library on both architectures
   - pytorch==2.11.0
   - numpy==1.26.4
-  # ... the rest of the Runtime block
+  - scipy==1.17.1
+  - scikit-learn==1.9.1
+  - joblib==1.5.3
+  - psutil==7.2.2
+  - pandas==3.0.2
+  - h5py==3.16.0
+  - matplotlib==3.10.9
+  - seaborn==0.13.2
+  - plotly==7.1.0
+  - tqdm==4.67.3
+  - loguru==0.7.3
+  - pyyaml==6.0.3
+  - optuna==4.8.0
+  - cmaes==0.13.0
+  - typer==0.27.2
 ```
 
-**Check:** every package in pyproject's `dependencies` is in the file (`torch` is called
-`pytorch` on conda-forge).
+**Check:** compare the two files:
+
+```powershell
+Compare-Object (Get-Content environment.yaml) (Get-Content environment.runtime.yaml)
+```
+
+`<=` marks lines only in the original: the ones you deleted. `=>` marks lines only in the new
+file: the comment, `libblas`, and `nodefaults` if you removed its comment. A package there means
+its version was changed by mistake. Whether conda can install these versions together on Linux is
+tested by the build in Step 4.
+
+Why does the file list `pytorch` and `numpy`, but not `adapt_decomp` itself? The two `COPY` lines
+in Step 4 answer it.
 
 ### Step 2. `.dockerignore`: what the build can see
 

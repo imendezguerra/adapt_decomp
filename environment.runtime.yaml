@@ -1,0 +1,25 @@
+name: adapt_decomp
+channels:
+  - conda-forge
+  - nodefaults   # ignore a .condarc's defaults channel, whose libraries mix badly with conda-forge's
+dependencies:
+  - python=3.12.3
+  - pip
+  - libblas=*=*openblas    # one math library on both architectures
+  - pytorch==2.11.0
+  - numpy==1.26.4
+  - scipy==1.17.1
+  - scikit-learn==1.9.1
+  - joblib==1.5.3
+  - psutil==7.2.2
+  - pandas==3.0.2
+  - h5py==3.16.0
+  - matplotlib==3.10.9
+  - seaborn==0.13.2
+  - plotly==7.1.0
+  - tqdm==4.67.3
+  - loguru==0.7.3
+  - pyyaml==6.0.3
+  - optuna==4.8.0
+  - cmaes==0.13.0
+  - typer==0.27.2
