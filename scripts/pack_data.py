@@ -50,10 +50,9 @@ data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_metadata.json               sim
 Load them with adapt_decomp.utils.load_emg and load_gt.
 """
 
-# A benchmark version's outputs archive (<dataset>/outputs/<version>): the applied configs'
-# spikes and sources, and the searches. Its calibrations embed the raw EMG, so they are left out
-# and recomputed from the data archive.
-OUTPUT_FOLDERS = ("results", "searches")
+# A benchmark version's outputs archive (<dataset>/outputs/<version>): the calibrations, the
+# searches, and the applied configs' spikes and sources.
+OUTPUT_FOLDERS = ("calibration", "searches", "results")
 
 
 def archive_members(name: str, data_root: Path) -> List[Tuple[Path, str]]:

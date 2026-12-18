@@ -58,12 +58,24 @@ resumes where it stopped, and on the pinned environment the outputs reproduce bi
 [Running the benchmark](fdsi/running.md) covers the commands, the outputs and running on a PBS
 cluster.
 
+### Start from the published outputs
+
+`adapt-decomp data get fdsi_benchmark-outputs-v2.0.0` unpacks the calibrations, searches and
+results into `data/fdsi_benchmark/outputs/v2.0.0/`. Since every stage skips the tasks whose
+outputs exist, delete the folders of the stages you want to rerun first:
+
+| To rerun | Delete | Then run |
+|---|---|---|
+| The applications, from the published calibrations and tuned configs | `results/` | `apply`, `collect` |
+| The searches too, from the published calibrations | `results/`, `searches/` | `search`, `apply`, `collect` |
+| Everything | All three folders | `calibrate`, `search`, `apply`, `collect` |
+
 ## Versions
 
 Every version's results stay in `benchmarks/fdsi/results/<version>/`: per-unit scores
 (`units.csv`), the calibrations' units, every search trial, the tuned configs, and `run.yaml`
-with the adapt_decomp version, commit and config that produced them. Its spikes and sources
-are published as `fdsi_benchmark-outputs-<version>` on Zenodo. v1.0.0's outputs, in that
+with the adapt_decomp version, commit and config that produced them. Its calibrations,
+searches, spikes and sources are published as `fdsi_benchmark-outputs-<version>` on Zenodo. v1.0.0's outputs, in that
 version's layout, are at [10.5281/zenodo.22882323](https://doi.org/10.5281/zenodo.22882323)
 (notebooks at the `v1.0.0` tag); its per-unit scores are in `results/v1.0.0/`.
 

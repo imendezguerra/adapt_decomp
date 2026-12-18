@@ -58,15 +58,19 @@ def test_pack_data_prefixes_every_entry_with_its_dataset(tmp_path, monkeypatch):
     assert names == ["toy/README.md", "toy/data/sub/a.npz"]
 
 
-def test_pack_data_keeps_only_results_and_searches_of_a_version_outputs(tmp_path, monkeypatch):
+def test_pack_data_keeps_only_the_stage_folders_of_a_version_outputs(tmp_path, monkeypatch):
     import runpy
 
     pack_data = runpy.run_path(str(REPO_ROOT / "scripts" / "pack_data.py"))
     monkeypatch.setitem(ARCHIVES, "toy-outputs-v1", ("", "toy/outputs/v1", 0.01))
-    for folder in ("results/fixed", "searches/sv", "calibration/sub"):
+    for folder in ("results/fixed", "searches/sv", "calibration/sub", "logs"):
         (tmp_path / "toy" / "outputs" / "v1" / folder).mkdir(parents=True)
         (tmp_path / "toy" / "outputs" / "v1" / folder / "a.npz").write_bytes(b"a")
 
     zip_path = pack_data["pack"]("toy-outputs-v1", tmp_path, tmp_path / "dist")
     names = zipfile.ZipFile(zip_path).namelist()
-    assert names == ["toy/outputs/v1/results/fixed/a.npz", "toy/outputs/v1/searches/sv/a.npz"]
+    assert names == [
+        "toy/outputs/v1/calibration/sub/a.npz",
+        "toy/outputs/v1/searches/sv/a.npz",
+        "toy/outputs/v1/results/fixed/a.npz",
+    ]

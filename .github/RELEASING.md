@@ -99,9 +99,12 @@ outputs. When a release changes the benchmark's results:
 3. Execute the notebooks and keep their outputs, then commit them with the results:
    `jupyter nbconvert --to notebook --execute --inplace benchmarks/fdsi/[1-4]_*.ipynb`
    (1-3 need the data and the outputs, 4 only the results).
-4. Pack `fdsi_benchmark-outputs-<version>` (the outputs' `results/` and `searches/`) and
-   publish it as a new Zenodo record ([Data archives](#data-archives)), adding it to
-   `ARCHIVES`. Earlier versions' records stay as they are.
+4. Pack `fdsi_benchmark-outputs-<version>` (the outputs' `calibration/`, `searches/` and
+   `results/`) and publish it as a *New version* of the
+   [outputs record](https://doi.org/10.5281/zenodo.22882323)
+   ([Data archives](#data-archives)), without importing the previous version's files
+   (`adapt-decomp data` downloads every file of a record). Add it to `ARCHIVES`. Earlier
+   versions keep their DOIs and files.
 
 ## Release checklist
 

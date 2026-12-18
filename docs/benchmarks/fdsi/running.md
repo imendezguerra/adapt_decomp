@@ -60,9 +60,8 @@ The results, in git under `benchmarks/fdsi/results/<version>/`:
 | `configs/<search>.yaml` | search | the chosen trial's `AdaptConfig` |
 | `run.yaml` | | the adapt_decomp version, commit, date, data DOI, config labels and the whole config |
 
-Releasing a version publishes its `results/` and `searches/` outputs as
-`fdsi_benchmark-outputs-<version>`; the calibrations, which embed the raw EMG, are recomputed
-from the data.
+Releasing a version publishes all three folders as `fdsi_benchmark-outputs-<version>`. To rerun a
+stage from them, see [Start from the published outputs](../fdsi.md#start-from-the-published-outputs).
 
 ## Reproducibility
 
