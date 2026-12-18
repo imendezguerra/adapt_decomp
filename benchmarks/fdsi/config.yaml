@@ -4,7 +4,7 @@
 # version (or changed settings) means a new version name.
 
 version: v2.0.0
-previous: v1.1.0                         # The version 4_results compares this one with
+previous: v1.0.0                         # The version 4_results compares this one with
 data_root: data/fdsi_benchmark/data      # Raw recordings (adapt-decomp data get fdsi_benchmark-data)
 outputs_root: data/fdsi_benchmark/outputs
 results_root: benchmarks/fdsi/results

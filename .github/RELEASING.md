@@ -58,8 +58,8 @@ an empty DOI is packed but not published yet. Archives are named `adapt_decomp-<
 and every entry carries its full path from `data/`, so any subset unpacks with
 `unzip '*.zip' -d data/`.
 
-For each archive that is new or changed in this release (for 1.1.0: `fdsi_example-data`, new,
-and `fdsi_benchmark-outputs-v1.1.0`, new, the v1.1.0 benchmark's outputs):
+For each archive that is new or changed in this release (for 2.0.0: `fdsi_example-data`, new,
+and `fdsi_benchmark-outputs-v2.0.0`, new, the v2.0.0 benchmark's outputs):
 
 1. **Pack** it into `dist/`, and check the entries (they must start with the dataset folder,
    never `data/` or an absolute path):

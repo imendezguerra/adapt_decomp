@@ -15,7 +15,7 @@ def test_select_archives_resolves_names_and_prefixes():
     assert select_archives([]) == list(ARCHIVES)
     assert select_archives(["fdsi_benchmark"]) == [
         "fdsi_benchmark-data",
-        "fdsi_benchmark-outputs-v1.1.0",
+        "fdsi_benchmark-outputs-v2.0.0",
     ]
     assert select_archives(["neuromotion-data"]) == ["neuromotion-data"]
 

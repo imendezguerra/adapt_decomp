@@ -39,7 +39,7 @@ either filter itself, set `CBSSConfig.selection` (see
 
 ## Use SCD instead
 
-With the `scd` extra installed (`pip install "adapt_decomp[scd]"`), calibrate with
+With the `scd` extra installed (`pip install "adapt-decomp[scd]"`), calibrate with
 Swarm-Contrastive Decomposition by swapping the config; selecting, saving and adapting stay the
 same:
 
@@ -56,4 +56,5 @@ See [SCD](../guide/calibration.md#scd) for what it does differently, including
 --8<-- "workflow.py:save"
 ```
 
-Save the config next to the result: rebuilding the model for adaptation needs both.
+The HDF5 file embeds the config, so it is all the adaptation needs. The YAML copy is optional, to
+share or log the settings.

@@ -2,7 +2,7 @@ adapt_sd: true
 adapt_sv: true
 adapt_wh: true
 batch_ms: 100
-centroid_momentum: 0.6
+centroid_momentum: 0.7000000000000001
 ch_map: null
 ch_mask: null
 compute_loss: true
@@ -39,9 +39,9 @@ spike_height_mult: 3
 spike_min_dist_ms: 10
 spike_prev_weight: 5
 sv_epochs: 1
-sv_learning_rate: 0.003702111241206064
-sv_loss_reduction: sum
+sv_learning_rate: 0.005289899262369321
+sv_loss_reduction: mean
 sv_tol: 0.0001
-wh_learning_rate: 0.03459005064192814
+wh_learning_rate: 0.035699207073160925
 wh_mode: kl_to_identity
-wh_sv_coupling: true
+wh_sv_coupling: false

@@ -33,7 +33,7 @@ Three parts of the model adapt, each switched on or off by its own flag:
 
 | Part | Flag | Update |
 |---|---|---|
-| Whitening | `adapt_wh` | After whitening, the batch's covariance should be the identity, as it was in calibration. A step of size `wh_learning_rate` reduces the difference. |
+| Whitening | `adapt_wh` | After whitening, the covariance of the latest samples should be the identity. A step of size `wh_learning_rate` reduces the difference. |
 | Separation vectors | `adapt_sv` | Each unit's source should keep, at its spikes, the contrast it had in calibration. A step of size `sv_learning_rate` reduces the difference. |
 | Spike detection | `adapt_sd` | Spikes are told from the baseline by two centroids, the typical amplitude of each. They move towards the batch's values, with momentum `centroid_momentum`. |
 
@@ -82,7 +82,7 @@ inspect or save the calibration before adapting. From the shell, it is
 
 | Preset | Tuned on | `wh_learning_rate` | `sv_learning_rate` | `centroid_momentum` |
 |---|---|---|---|---|
-| `muniverse` | The [FDSI benchmark](../benchmarks/fdsi.md)'s search pool (simulated, 100 channels) | 3.3e-2 | 4.9e-3 | 0.6 |
+| `muniverse` | The [FDSI benchmark](../benchmarks/fdsi.md)'s search pool (simulated, 100 channels) | 3.6e-2 | 5.3e-3 | 0.7 |
 | `neuromotion` | The NeuroMotion simulation of the [paper example](../notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb) (320 channels) | 7e-3 | 3e-3 | 0.8 |
 | `wrist` | The paper's experimental recordings, electrodes on the wrist | 1e-3 | 5e-4 | 0.8 |
 | `forearm` | The paper's experimental recordings, electrodes on the forearm | 2e-3 | 5e-4 | 0.8 |
@@ -116,8 +116,8 @@ field.
 
 **Settings shared with calibration.** The preprocessing, channel and extension settings, and
 `spike_det_exp`, must be the calibration's. `from_calibration` copies them from `calib_config`
-and warns about any it changed. An `ext_fact` that disagrees with the calibration's raises an
-error, since it means the wrong calibration was passed.
+and warns about any it changed in `adapt_config`. It raises an error if `calib_config.ext_fact`
+differs from the calibration's own, since the two then come from different calibrations.
 
 ## Online processing
 

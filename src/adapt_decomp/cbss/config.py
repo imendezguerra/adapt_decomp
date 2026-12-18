@@ -36,8 +36,8 @@ class CBSSConfig(DecompositionConfig):
     # ICA
     contrast_fun: Literal["logcosh", "square", "cube", "smooth_abs"] = "square"
     contrast_exp: float = 3.0
-    search_iter: int = 100
-    ica_iter: int = 100
+    search_iter: int = 300
+    ica_iter: int = 300
     ica_tol: float = 1e-4
 
     # Refinement loop

@@ -9,15 +9,19 @@
 ## Overview
 <!-- --8<-- [start:overview] -->
 adapt_decomp decomposes high-density electromyography (HD-EMG) into motor unit firings during
-dynamic contractions, in real time (about 40 ms per 100 ms batch on 8 CPU cores). It calibrates a
-decomposition on a short window, then adapts it batch by batch as the contraction changes, as
-described in [Mendez Guerra et al., J. Neural Eng., 2024](https://dx.doi.org/10.1088/1741-2552/ad5ebf).
+dynamic contractions, in real time: on the paper's simulated contraction (320 channels, 18 motor
+units), adapting a 100 ms batch takes 16 ± 3 ms on a CPU, excluding preprocessing
+([timings](https://imendezguerra.github.io/adapt_decomp/notebooks/original_tutorial/adaptive_emg_decomp_dyn_example/#23-evaluate-execution-time-per-batch-and-method)).
+It calibrates a decomposition on a short window, then adapts it batch by batch as the contraction
+changes, as described in [Mendez Guerra et al., J. Neural Eng., 2024](https://dx.doi.org/10.1088/1741-2552/ad5ebf).
 It is written in Python with PyTorch.
 
 The package covers the three steps of the pipeline:
 
-- **Calibration** (`adapt_decomp.cbss`): convolutive blind source separation (CBSS) finds the
-  motor units in a calibration window.
+- **Calibration** (`adapt_decomp.cbss`, `adapt_decomp.scd`): finds the motor units in a
+  calibration window with convolutive blind source separation (CBSS), the default.
+  [Swarm-Contrastive Decomposition](https://github.com/AgneGris/swarm-contrastive-decomposition)
+  (SCD) is also integrated, as an optional extra.
 - **Adaptation** (`adapt_decomp.adaptation`): `AdaptDecomp` tracks those units over the rest of
   the recording, updating the whitening, the separation vectors and the spike detection in every
   batch.

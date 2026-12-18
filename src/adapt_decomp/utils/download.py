@@ -23,7 +23,7 @@ ARCHIVES: Dict[str, Tuple[str, str, float]] = {
     "fdsi_example-data": ("", "fdsi_example/data", 0.07),
     "neuromotion-data": ("10.5281/zenodo.22880910", "neuromotion/data", 1.64),
     "fdsi_benchmark-data": ("10.5281/zenodo.22882346", "fdsi_benchmark/data", 10.35),
-    "fdsi_benchmark-outputs-v1.1.0": ("", "fdsi_benchmark/outputs/v1.1.0", 3.49),
+    "fdsi_benchmark-outputs-v2.0.0": ("", "fdsi_benchmark/outputs/v2.0.0", 3.46),
 }
 
 app = typer.Typer(help="Download the adapt_decomp datasets from Zenodo.")

@@ -24,10 +24,8 @@ Add `--quick` to any of them for a 20-minute check of the pipeline.
 | File | Holds |
 |---|---|
 | `config.yaml` | The experiment, and its `quick` version |
-| `config_scd.yaml` | The same with SCD calibration (`--config benchmarks/fdsi/config_scd.yaml`) |
 | `0_dataset.ipynb` | Description and plots of the dataset |
 | `1_calibrate.ipynb` … `4_results.ipynb` | The stages, then the results |
-| `5_scd_v_cbss_calib.ipynb` | The SCD control against CBSS, from calibration to adaptation |
 | `pipeline.py` | The stages, one function per task, and `run` |
 | `fdsi.py` | FDSI paths, loaders and metrics |
 | `report.py` | The tables and comparisons of the notebooks |

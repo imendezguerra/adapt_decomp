@@ -8,7 +8,7 @@ holds `data/`.
 
 | Command | Wraps | Does |
 |---|---|---|
-| `decompose` | `CBSS.decompose`, then `select_supervised` with `--gt` | Calibrates on a window and saves the calibration |
+| `decompose` | `Decomposition.decompose` (CBSS or SCD), then `select_supervised` with `--gt` | Calibrates on a window and saves the calibration |
 | `process_data` | `AdaptDecomp.from_calibration(...).process_data` | Adapts a saved calibration over a recording |
 | `calibrate_and_process` | `AdaptDecomp.calibrate_and_process` | Both, in one call |
 | `optimize_adapt_decomp` | `optimize_adapt_decomp` | Tunes the hyperparameters on a pool of recordings |

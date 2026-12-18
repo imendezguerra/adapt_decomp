@@ -3,9 +3,10 @@
 adapt_decomp decomposes a recording in two stages:
 
 1. **[Calibration](calibration.md)** runs once, offline, on a short window of the recording
-   (typically a few seconds of steady contraction). Convolutive blind source separation (CBSS)
-   finds the motor units, and the model that separates them: a whitening matrix, one
-   separation vector per unit and the thresholds that detect its spikes.
+   (typically a few seconds of steady contraction). It finds the motor units, and the model that
+   separates them: a whitening matrix, one separation vector per unit and the thresholds that
+   detect its spikes. Convolutive blind source separation (CBSS) is the default method;
+   Swarm-Contrastive Decomposition ([SCD](calibration.md#scd)) is also integrated.
 2. **[Adaptation](adaptation.md)** runs that model over the rest of the recording in batches
    (100 ms by default), as it would in real time. In every batch it also updates the model, so
    the units are still tracked when the EMG changes with the contraction: joint angle, force,
@@ -15,14 +16,15 @@ How fast the model changes is set by a few hyperparameters, the learning rates a
 **[Hyperparameter optimisation](optimisation.md)** chooses them for a dataset.
 
 ```mermaid
-flowchart LR
+%%{init: {"flowchart": {"curve": "stepAfter"}}}%%
+flowchart TB
     EMG[("EMG\n(samples, channels)")]
     CR["DecompositionResult\n(units + model)"]
     AD["AdaptDecomp\n(model + its state)"]
     AR["AdaptationResult\n(spikes, sources, losses)"]
     OR["OptimisationResult\n(best AdaptConfig)"]
 
-    EMG -->|"CBSS(cbss_config).decompose(window)\nor SCD(scd_config)"| CR
+    EMG -->|"CBSS(cbss_config).decompose(window)\nor SCD(scd_config).decompose(window)"| CR
     CR -->|"AdaptDecomp.from_calibration(...)"| AD
     EMG --> AD
     AD -->|"process_data(emg)"| AR
@@ -50,7 +52,7 @@ Results also read like dicts: `result["spikes"]` is `result.spikes`.
 | Use | When |
 |---|---|
 | `AdaptDecomp.from_calibration(calibration, adapt_config=adapt_config)` | You have a `DecompositionResult`, just computed or loaded. The usual path. |
-| `AdaptDecomp.calibrate_and_process(emg, timestamps, calib_indices, calib_config, adapt_config)` | One call that calibrates on a window, then adapts over the whole recording. Returns `(AdaptationResult, DecompositionResult)`. |
+| `AdaptDecomp.calibrate_and_process(emg, timestamps, calib_indices, calib_config, adapt_config)` | One call that calibrates on a window, then adapts from its end; the output covers the whole recording. Returns `(AdaptationResult, DecompositionResult)`. |
 | `AdaptDecomp(whitening=..., sep_vectors=..., ...)` | Your calibration comes from another tool. |
 
 ## Processing modes

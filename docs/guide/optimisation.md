@@ -23,7 +23,8 @@ result.best_config.to_yaml("tuned_config.yaml")
 ## How it works
 
 ```mermaid
-flowchart LR
+%%{init: {"flowchart": {"curve": "stepAfter"}}}%%
+flowchart TB
     P["Pool of calibrated\nrecordings"] --> U["Optional unit\nselection"]
     U --> T["Trial: suggest a setting,\nadapt every recording"]
     T --> S["Score: losses\nsummed over the pool"]
@@ -123,7 +124,7 @@ random ones. Each set gives every parameter of the space, inside its range.
 | `"sv_loss"` (default) | How far the units' sources drift from calibration | Not needed |
 | `"wh_loss"` | How far the whitening drifts from calibration | Not needed |
 | `"total_loss"` | Their sum, in which `wh_loss` dominates | Not needed |
-| `"roa"` | 100 minus the mean rate of agreement with the ground truth: the best a search could do | Needed |
+| `"roa"` | 100 minus the mean rate of agreement with the ground truth: a reference for what tuning can reach on the pool | Needed |
 
 Each objective is summed over the pool. `sv_loss` is first averaged over each recording's units
 (`AdaptConfig.sv_loss_reduction="mean"`), so every recording weighs the same whatever its

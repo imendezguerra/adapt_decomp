@@ -20,7 +20,7 @@ properties, selection and `apply()`. Only the search for units differs.
 | Method | Config | Search | Needs |
 |---|---|---|---|
 | `CBSS` | `CBSSConfig` | Fixed-point ICA with deflation and a refinement loop | Nothing extra |
-| `SCD` | `SCDConfig` | Swarm-Contrastive Decomposition: swarm-optimised ICA with peel-off ([scd](https://github.com/AgneGris/swarm-contrastive-decomposition)) | The `scd` extra: `pip install "adapt_decomp[scd]"` |
+| `SCD` | `SCDConfig` | Swarm-Contrastive Decomposition: swarm-optimised ICA with peel-off ([scd](https://github.com/AgneGris/swarm-contrastive-decomposition)) | The `scd` extra: `pip install "adapt-decomp[scd]"` |
 
 The config's type picks the method: `Decomposition.from_config(config)` builds `CBSS` or
 `SCD`, and `AdaptDecomp.calibrate_and_process(..., calib_config=config)` and the command line
@@ -31,16 +31,24 @@ The steps below describe CBSS; [SCD](#scd) lists what it does differently.
 ## How it works
 
 ```mermaid
-flowchart LR
-    A["Preprocess\n(band-pass, notch)"] --> B["Extend\n(ext_fact delayed copies)"]
-    B --> P["PCA\n(optional, n_components)"]
-    P --> C["Whiten"]
-    C --> D["ICA search\n(search_iter starts,\nica_iter iterations each,\nrefinement)"]
-    D --> E["Keep reliable units\n(sil_th, min_spikes)"]
-    E --> F["Remove duplicates\n(roa_th, duplicate_*)"]
-    F --> G["Unit properties\n(SIL, CoV-ISI, PNR, DR, MUAPs)"]
-    G --> H["Optional selection"]
-    H --> I["DecompositionResult"]
+flowchart TB
+    subgraph prepare["Prepare the EMG"]
+        direction LR
+        A["Preprocess\n(band-pass,\nnotch)"] --> B["Extend\n(ext_fact\ncopies)"]
+        B --> P["PCA\n(optional,\nn_components)"]
+        P --> C["Whiten"]
+    end
+    subgraph find["Find the units"]
+        direction LR
+        D["ICA search\n(search_iter starts,\nica_iter iterations each,\nrefinement)"] --> E["Keep reliable units\n(sil_th, min_spikes)"]
+        E --> F["Remove duplicates\n(roa_th, duplicate_*)"]
+    end
+    subgraph describe["Describe and select them"]
+        direction LR
+        G["Unit properties\n(SIL, CoV-ISI, PNR,\nDR, MUAPs)"] --> H["Optional\nselection"]
+        H --> I["DecompositionResult"]
+    end
+    prepare --> find --> describe
 ```
 
 1. **Preprocess:** the EMG is band-pass filtered and the powerline frequency notched out.
@@ -78,8 +86,8 @@ flowchart LR
 | `ch_map` | None | Electrode grid layout, holding raw channel indices | To interpolate channels and to compute MUAPs |
 | `ext_fact` | 10 | Delayed copies per channel | Larger to capture longer MUAPs, at a higher cost |
 | `n_components` | None | PCA components kept before whitening | To speed up very large extensions |
-| `search_iter` | 100 | Starting points of the ICA search, each yielding at most one unit | Larger to find more units, at a higher cost |
-| `ica_iter` | 100 | Maximum fixed-point iterations per starting point; the search stops earlier once it converges | Larger if units fail to converge, smaller for speed |
+| `search_iter` | 300 | Starting points of the ICA search, each yielding at most one unit | Larger to find more units, at a higher cost |
+| `ica_iter` | 300 | Maximum fixed-point iterations per starting point; the search stops earlier once it converges | Larger if units fail to converge, smaller for speed |
 | `sil_th` | 0.9 | Minimum silhouette of a unit | Lower to keep more, less reliable units |
 | `roa_th` | 0.3 | Agreement (on `duplicate_metric`) at or above which two units are duplicates | |
 | `duplicate_metric` | "roa" | Agreement score for duplicates: `"roa"`, `"f1"`, or `"match"` (common spikes over the larger spike count, as in MUniverse) | To match an evaluation's duplicate criterion |
@@ -119,7 +127,7 @@ calibration = calibration.select_supervised(gt_spikes, roa_th=0.9, fs=2048)
 ```
 
 `select_unsupervised` takes any of `sil_th`, `pnr_th` (dB), `cov_th`, `dr_min`, `dr_max`
-(Hz) and, for SCD, `native_roa_th` (CBSS units, which have no `native_roa`, pass it).
+(Hz) and, for SCD, `native_roa_th` (see [Reconstructed sources](#reconstructed-sources)).
 `select_supervised` records the ground-truth unit each kept unit tracks in
 `gt_matched_indices`, and its rate of agreement in `roa`. To apply either inside
 `decompose()`, set the config's `selection` to `"unsupervised"` or `"supervised"` and pass the
@@ -204,7 +212,7 @@ What differs from CBSS:
   update, so these vectors are orthonormalised once at calibration, with the
   order-independent symmetric transform: the first adaptation batch then starts from the
   calibrated units instead of rotating them. SCD's filters are kept in `sep_vectors_native`.
-- **Reconstructed sources.** SCD's own sources come from the peeled-off residual. `sources`,
+- **Reconstructed sources.**{ #reconstructed-sources } SCD's own sources come from the peeled-off residual. `sources`,
   `spikes`, the centroids and `sil` are therefore recomputed from the orthonormal vectors on
   the full whitened EMG, as the adaptation computes them. SCD's own output is kept in
   `sources_native` and `spikes_dict_native`, and `native_roa` gives each unit's agreement
@@ -215,9 +223,7 @@ What differs from CBSS:
   scale, so the two are comparable.
 - **Fixed setting:** `spike_det_exp` must be 2 (SCD detects spikes on squared sources). PCA
   (`n_components`) runs in the shared pipeline, before SCD.
-- **Cost:** SCD searches far longer than CBSS. The adaptation's cost grows with the whitened
-  dimension (channels × `ext_fact`), so set `ext_fact` explicitly rather than following SCD's
-  own rule of about 1000 extended channels.
+- **Cost:** SCD searches take far longer than CBSS ones, even on a CUDA GPU.
 
 ## Recipes
 

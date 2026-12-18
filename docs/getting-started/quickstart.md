@@ -40,7 +40,7 @@ the result reproducible.
 ```
 
 ```text
-47 units found
+18 units found
 ```
 
 ## 3. Keep the reliable units
@@ -55,13 +55,14 @@ metrics instead, with `select_unsupervised` (see
 ```
 
 ```text
-[28 38 32 36 37 24 34 35 29 30 33 31]
-[1.  1.  1.  1.  1.  0.986  0.982  1.  0.968  1.  1.  1.]
+[32 36 37 34 30 24 35 38 22 29 28 31 33]
+[1.  1.  1.  0.982  1.  1.  1.  1.  0.947  0.968  1.  1.  1.]
 ```
 
 ## 4. Save the calibration
 
-Save the config next to the result: building the adaptation needs both.
+The HDF5 file embeds the config, so it is all the adaptation needs. The YAML copy is optional, to
+share the settings or reuse them, as step 6 does from the shell.
 
 ```python
 --8<-- "workflow.py:save"
@@ -79,7 +80,7 @@ sources, which come right before them.
 ```
 
 ```text
-torch.Size([174080, 12]) 12.2 ms per 100 ms batch
+torch.Size([174080, 13]) 16.3 ms per 100 ms batch
 ```
 
 ## 6. Or in one call
@@ -94,7 +95,7 @@ adapted samples.
 ```
 
 ```text
-torch.Size([184320, 12])
+torch.Size([184320, 13])
 ```
 
 From the shell, the [command line](../how-to/use-the-command-line.md) does the same:
@@ -124,12 +125,13 @@ adapted samples after the calibration window.
 ```
 
 ```text
-no adaptation: mean RoA after calibration 35.7 %
-adapted: mean RoA after calibration 87.8 %
+no adaptation: mean RoA after calibration 35.4 %
+adapted: mean RoA after calibration 98.9 %
 ```
 
 As the wrist moves, the motor unit action potentials of the fixed calibration drift away from those observed during the calibration. Adaptation aims to correct this batch by batch. The [benchmark results](../benchmarks/fdsi/4_results.ipynb) show the same comparison over 100
-recordings, and with tuned hyperparameters.
+recordings, and with tuned hyperparameters. This recording is one of the three the `muniverse`
+preset was tuned on, so its score is not a held-out result; the benchmark reports those separately.
 
 ## Next
 
@@ -137,4 +139,4 @@ recordings, and with tuned hyperparameters.
 - The [user guide](../how-to/index.md) covers tuning the hyperparameters, evaluating, plotting,
   processing online and the command line.
 - The [paper example](../notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb) goes
-  through the adaptation in depth: losses, timings, how the model changes and a search.
+  through the adaptation in depth: losses, timings and how the model changes.

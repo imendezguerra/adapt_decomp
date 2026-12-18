@@ -1,7 +1,7 @@
-version: v1.1.0
-adapt_decomp: 1.1.0
-commit: 8ace13c390a4327a2ad0feb9330c99749454c001-dirty
-date: '2026-10-07'
+version: v2.0.0
+adapt_decomp: 2.0.0
+commit: fde78f9c1d41a3e0fa04cf74b6885f81a6bbdbe3-dirty
+date: '2026-12-18'
 data_doi: 10.5281/zenodo.22882346
 labels:
   fixed: No adaptation
@@ -11,7 +11,7 @@ labels:
   pareto_sum: Pareto min-sv, sum
   roa: RoA (oracle)
 config:
-  version: v1.1.0
+  version: v2.0.0
   previous: v1.0.0
   data_root: data/fdsi_benchmark/data
   outputs_root: data/fdsi_benchmark/outputs
@@ -39,15 +39,19 @@ config:
     iso_duration_s: 5.0
     tol_spike_ms: 2.0
   calibration:
-    cbss_config:
+    method: cbss
+    calib_config:
       fs: 2048
       ext_fact: 10
-      sil_th: 0.9
       random_seed: 42
-      ica_iter: 300
-      search_iter: 300
       save_emg: true
       device: cpu
+    method_config:
+      cbss:
+        sil_th: 0.9
+        ica_iter: 300
+        search_iter: 300
+      scd: {}
     supervised_roa_th: 0.9
   pool:
     subject: sub-01
@@ -57,7 +61,7 @@ config:
     - triangular-ramp10s
     - triangular-ramp5s
   search:
-    base_config: src/adapt_decomp/adaptation/presets/muniverse.yaml
+    base_config: src/adapt_decomp/adaptation/presets/neuromotion.yaml
     overrides:
       lr_mode: fixed
       source_fifo_from_calib: true
