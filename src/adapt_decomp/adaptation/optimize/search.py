@@ -6,6 +6,7 @@ import shutil
 import threading
 import warnings
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -25,6 +26,7 @@ from adapt_decomp.adaptation.optimize.pareto import (
 from adapt_decomp.adaptation.optimize.persistence import (
     evict_front_member,
     promote_trial,
+    save_search_run,
     save_study_snapshot,
 )
 from adapt_decomp.adaptation.optimize.resources import plan_search_resources
@@ -47,6 +49,7 @@ from adapt_decomp.adaptation.optimize.units import (
 from adapt_decomp.adaptation.optimize.workers import run_trials, score_pool, start_workers
 from adapt_decomp.utils import validate_literals
 from adapt_decomp.utils.loaders import PooledDataset, PooledDatasetDisk, PooledDatasetMemory
+from adapt_decomp.utils.provenance import get_run_record
 
 
 @dataclass
@@ -194,6 +197,13 @@ def _make_study(
     return study
 
 
+def _describe_input(dataset: PooledDataset) -> Dict[str, Any]:
+    """A pool entry's EMG in the search's run record: its file and window, or its shape."""
+    if isinstance(dataset, PooledDatasetDisk):
+        return {"file": dataset.path_emg.name, "start": dataset.start, "stop": dataset.stop}
+    return {"file": None, "shape": list(dataset.emg.shape)}
+
+
 def optimize_adapt_decomp(
     *,
     pool: Dict[str, PooledDataset],
@@ -297,7 +307,8 @@ def optimize_adapt_decomp(
             the trial improves on the best so far ("<dataset>.h5" plus
             "config.yaml" in best_result_path itself) or joins the Pareto
             front ("trial_<n>/" subdirectories, removed when dominated);
-            "study.pkl" is rewritten after every trial. Defaults to None.
+            "study.pkl" is rewritten after every trial. "search_run.yaml"
+            records the search's settings, code and machine. Defaults to None.
         on_trial (Optional[Callable[[Dict[str, Any]], None]], optional):
             Called once per completed trial with a log dict:
                 {"trial_number": int, "params": dict,
@@ -318,6 +329,7 @@ def optimize_adapt_decomp(
     Returns:
         OptimisationResult: best_config, study, pareto_front and outputs.
     """
+    started = datetime.now(timezone.utc)
     objectives = (objectives,) if isinstance(objectives, str) else tuple(objectives)
     param_space = param_space if param_space is not None else DEFAULT_PARAM_SPACE
     initial_params = list(initial_params or [])
@@ -402,6 +414,32 @@ def optimize_adapt_decomp(
     study = _make_study(objectives, sampler, random_seed, n_jobs)
     for params in initial_params:
         study.enqueue_trial(params)
+
+    def save_run(finished: bool) -> None:
+        run = get_run_record("search", started, run_config.device)
+        run["input"] = {name: _describe_input(dataset) for name, dataset in pool.items()}
+        if not finished:
+            run["runtime_s"] = None
+        search = dict(
+            objectives=objectives,
+            param_space=param_space,
+            selection=selection,
+            unit_selection=unit_selection,
+            unit_selection_kwargs=unit_selection_kwargs,
+            compute_roa=compute_roa,
+            roa_kwargs=roa_kwargs,
+            n_trials=n_trials,
+            n_jobs=n_jobs,
+            n_cores=n_cores,
+            sampler=study.sampler,
+            random_seed=random_seed,
+            initial_params=initial_params,
+            base_config=run_config.to_dict(),
+        )
+        save_search_run(best_dir, run, search)
+
+    if best_dir is not None:
+        save_run(finished=False)  # kept if the search is interrupted
     callbacks = (
         [lambda study, trial: save_study_snapshot(best_dir, study, save_lock)]
         if best_dir is not None
@@ -441,6 +479,7 @@ def optimize_adapt_decomp(
 
     outputs = None
     if best_dir is not None:
+        save_run(finished=True)
         shutil.rmtree(temp_dir)  # scratch space only, everything worth keeping is in best_dir
         if isinstance(next(iter(pool.values())), PooledDatasetMemory):
             outputs = {

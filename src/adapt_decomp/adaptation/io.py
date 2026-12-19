@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Dict, Literal, Tuple, Union
+from typing import Dict, Literal, Optional, Tuple, Union
 
 import h5py
 import numpy as np
@@ -61,8 +61,9 @@ class H5ParamsBatchWriter:
                 f[k].resize(fk_len + batch_len, axis=0)
                 f[k][fk_len : fk_len + batch_len] = np.asarray(v, dtype=self.dtype)
 
-    def _save(self, data: Dict) -> None:
+    def _save(self, data: Dict, attrs: Optional[Dict] = None) -> None:
         with h5py.File(self.path, "a") as f:
+            f.attrs.update(attrs or {})
             for k, v in data.items():
                 if k != "diagnostics":
                     f.create_dataset(k, data=v)

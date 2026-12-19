@@ -8,9 +8,10 @@ downloads the datasets, and wandb_sweep runs a wandb sweep (with the wandb extra
 
 import copy
 import dataclasses
+import os
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional, TypeVar
 
 import numpy as np
 import optuna
@@ -41,6 +42,8 @@ app.add_typer(download.app, name="data")
 
 CALIBRATION_FILE = "calibration.h5"
 CALIBRATION_CONFIG_FILE = "calibration_config.yaml"
+DEVICE_VARIABLE = "ADAPT_DECOMP_DEVICE"
+DEVICES = ("cpu", "cuda", "mps")
 WANDB_MISSING = 'wandb is not installed; install it with: pip install "adapt-decomp[wandb]"'
 
 
@@ -180,6 +183,32 @@ def _read_yaml(path: Optional[Path]) -> Dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
+ConfigT = TypeVar("ConfigT", DecompositionConfig, AdaptConfig)
+
+
+def _override_device(config: ConfigT) -> ConfigT:
+    """Set the config's device from ADAPT_DECOMP_DEVICE, when it is set.
+
+    Args:
+        config (ConfigT): A calibration or adaptation config, modified in place.
+
+    Raises:
+        typer.BadParameter: If the variable is not one of DEVICES.
+
+    Returns:
+        ConfigT: The same config.
+    """
+    device = os.environ.get(DEVICE_VARIABLE)
+    if not device:
+        return config
+    if device not in DEVICES:
+        raise typer.BadParameter(f"{DEVICE_VARIABLE}={device}: use one of {', '.join(DEVICES)}.")
+    if config.device not in (None, device):
+        typer.echo(f"{DEVICE_VARIABLE}: device {config.device} -> {device}", err=True)
+    config.device = device
+    return config
+
+
 def _calib_config(path: Optional[Path]) -> DecompositionConfig:
     """Load a calibration config from YAML, or CBSSConfig() for no file.
 
@@ -189,7 +218,9 @@ def _calib_config(path: Optional[Path]) -> DecompositionConfig:
     Returns:
         DecompositionConfig: The config, of the subclass its method names.
     """
-    return DecompositionConfig.from_yaml(path) if path is not None else CBSSConfig()
+    return _override_device(
+        DecompositionConfig.from_yaml(path) if path is not None else CBSSConfig()
+    )
 
 
 def _adapt_config(
@@ -220,7 +251,7 @@ def _adapt_config(
         config = AdaptConfig()
     if source_fifo_from_calib is not None:
         config.source_fifo_from_calib = source_fifo_from_calib
-    return config
+    return _override_device(config)
 
 
 def _timestamps(n_samples: int, fs: float) -> np.ndarray:
@@ -424,6 +455,7 @@ def decompose(
     if gt is not None:
         gt_spikes = load_gt(gt, emg_data.shape[0], gt_loader.value)
         calibration = calibration.select_supervised(gt_spikes[window], roa_th=roa_th, fs=config.fs)
+    calibration.run["input"]["file"] = emg.name
     _save_calibration(calibration, config, out_dir)
     typer.echo(f"{calibration.spikes.shape[1]} units, saved in {out_dir}")
 
@@ -477,6 +509,7 @@ def process_data(
     result = adapter.process_data(
         load_emg(emg, emg_loader.value)[start:stop], processing_mode=processing_mode.value
     )
+    result.run["input"]["file"] = emg.name
     out.parent.mkdir(parents=True, exist_ok=True)
     result.save(out)
     typer.echo(f"{_describe(result)}, saved in {out}")
@@ -538,6 +571,7 @@ def calibrate_and_process(
         processing_mode=processing_mode.value,
         adapt_from=adapt_from.value,
     )
+    calibration.run["input"]["file"] = result.run["input"]["file"] = emg.name
     _save_calibration(calibration, config, out_dir)  # config: without the ground truth
     result.save(out_dir / "adapted.h5")
     typer.echo(f"{_describe(result)}, saved in {out_dir}")

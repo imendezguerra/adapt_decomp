@@ -196,14 +196,15 @@ An `OptimisationResult`:
 
 With `best_result_path`, results are written as the search runs: the best trial's results and
 config (or one folder per front member), and `study.pkl` after every trial, so an interrupted
-search keeps its completed trials.
+search keeps its completed trials. `search_run.yaml` records the search's settings and recordings,
+with the same [run record](overview.md#what-a-saved-result-records) as the results.
 
 ## Reproducibility
 
 With `random_seed` fixed, the suggested settings depend only on the seed and `n_jobs`, not on
 the machine. `n_cores` sets the threads per run, which can change the last digits of the
-losses. Keep the search's arguments with its output: the saved config and study don't record
-them.
+losses. The saved config and study don't hold the search's arguments: they are in
+`search_run.yaml`, written with `best_result_path`.
 
 ## Recipes
 

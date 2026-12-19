@@ -47,6 +47,31 @@ flowchart TB
 Configs are saved and loaded with `to_yaml()`/`from_yaml()`, results with `save()`/`load()`.
 Results also read like dicts: `result["spikes"]` is `result.spikes`.
 
+## What a saved result records
+
+A saved result holds its data, the configs that produced it and a record of the run, in one `.h5`
+file:
+
+```python
+result = AdaptationResult.load("adapted.h5")
+result.config        # the AdaptConfig
+result.calib_config  # the DecompositionConfig used for calibration
+result.run           # how it was produced
+```
+
+| `result.run[...]` | Holds |
+|---|---|
+| `kind`, `started`, `runtime_s` | What ran (`calibration`, `application` for `apply()`, or `adaptation`), when (UTC) and for how long |
+| `command` | The `adapt-decomp` command as typed, paths included; None from Python |
+| `input` | Shape of the EMG processed, and its file name from the command line |
+| `code` | Package version, git commit (`-dirty` with uncommitted changes) and container image |
+| `system` | Operating system, CPU, GPU, RAM and the device used; in a container, what the container sees |
+| `packages` | Versions of Python and the installed dependencies of `pyproject.toml`, without the `dev` and `docs` extras |
+
+The record is made when the run ends, not when the result is saved, so it stays the same if you
+load and save the result elsewhere. Anything that can't be read is None, and so is `run` in files
+saved by earlier versions.
+
 ## Building the adaptation
 
 | Use | When |

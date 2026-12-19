@@ -4,6 +4,7 @@ every version the notebooks read is complete and labelled."""
 import pandas as pd
 import pytest
 
+from adapt_decomp.utils.provenance import get_commit
 from benchmarks.fdsi import pipeline, report
 
 VERSIONS = sorted(p.name for p in report.RESULTS_ROOT.iterdir() if p.is_dir())
@@ -60,3 +61,8 @@ def test_calib_config_builds_the_chosen_method_with_the_shared_fields(method):
     assert pipeline.calibration_path(cfg, pipeline.recordings(cfg)[0]).name.endswith(
         f"_{method}.h5"
     )
+
+
+def test_the_benchmark_reads_the_commit_as_the_run_records_do():
+    """benchmarks/fdsi/pipeline.py's run.yaml and every saved result share get_commit."""
+    assert pipeline.get_commit is get_commit

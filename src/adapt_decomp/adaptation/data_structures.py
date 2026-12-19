@@ -18,6 +18,7 @@ from adapt_decomp import __version__
 from adapt_decomp.adaptation.config import AdaptConfig
 from adapt_decomp.adaptation.ops import stable_cov
 from adapt_decomp.decomposition.config import DecompositionConfig
+from adapt_decomp.decomposition.result import DecompositionResult
 from adapt_decomp.preprocessing import extend_data as _extend_data
 from adapt_decomp.preprocessing import filter_kwargs, validate_channel_selection
 from adapt_decomp.preprocessing import preprocess_emg as preprocess_emg_fn
@@ -783,6 +784,10 @@ class AdaptationResult:
         calib_config (Optional[DecompositionConfig]): The config of the calibration
             this result adapted. Set when the instance was built via
             AdaptDecomp.from_calibration(); None for legacy files.
+        run (Optional[Dict[str, Any]]): How this result was produced: code,
+            machine, package versions and runtime
+            (utils.provenance.get_run_record). Set by
+            AdaptDecomp.process_data(); None for older files.
     """
 
     # Fields with one entry per processed batch, in processing order.
@@ -824,6 +829,7 @@ class AdaptationResult:
     ipts: Optional[torch.Tensor] = None  # deprecated alias for sources
     config: Optional[AdaptConfig] = None
     calib_config: Optional[DecompositionConfig] = None
+    run: Optional[Dict[str, Any]] = None
 
     def __post_init__(self) -> None:
         """Resolve the deprecated ipts alias into sources.
@@ -884,12 +890,44 @@ class AdaptationResult:
                 out[key] = value
         return out
 
+    def prepend_calibration(self, calibration: DecompositionResult) -> None:
+        """Put a calibration's spikes and sources before this result's, in place.
+
+        For a result adapted from the end of the calibration window, so that it covers
+        the whole recording. Losses and timings still cover the adapted samples only.
+
+        Args:
+            calibration (DecompositionResult): Its output up to the first adapted sample,
+                with the same units, spikes and sources of shape (samples, M).
+
+        Returns:
+            None
+        """
+        for key in ("spikes", "sources"):
+            adapted = getattr(self, key)
+            head = torch.as_tensor(getattr(calibration, key), dtype=adapted.dtype)
+            setattr(self, key, torch.cat([head, adapted]))
+
     # ------------------------------------------------------------------
     # Persistence
     # ------------------------------------------------------------------
 
+    def to_attrs(self) -> Dict[str, Any]:
+        """Get the HDF5 root attributes: file format, configs and run record, as YAML.
+
+        Returns:
+            Dict[str, Any]: Attribute name -> value, without the ones not set.
+        """
+        attrs = {"format": "AdaptationResult", "format_version": 1, "package_version": __version__}
+        for key in ("config", "calib_config"):
+            if getattr(self, key) is not None:
+                attrs[key] = yaml.safe_dump(getattr(self, key).to_dict(), sort_keys=True)
+        if self.run is not None:
+            attrs["run"] = yaml.safe_dump(self.run, sort_keys=False)
+        return attrs
+
     def save(self, path: Union[str, Path]) -> None:
-        """Save this result to HDF5, with its configs embedded as YAML.
+        """Save this result to HDF5, with its configs and run record embedded as YAML.
 
         diagnostics is not saved, as in io.H5ParamsBatchWriter._save().
 
@@ -899,12 +937,8 @@ class AdaptationResult:
         Returns:
             None
         """
-        attrs = {"format": "AdaptationResult", "format_version": 1, "package_version": __version__}
-        for key in ("config", "calib_config"):
-            if getattr(self, key) is not None:
-                attrs[key] = yaml.safe_dump(getattr(self, key).to_dict(), sort_keys=True)
         data = {k: v for k, v in self.to_dict().items() if k != "diagnostics"}
-        write_h5(path, data, attrs)
+        write_h5(path, data, self.to_attrs())
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "AdaptationResult":
@@ -956,6 +990,8 @@ class AdaptationResult:
         calib_key = "calib_config" if "calib_config" in attrs else "cbss_config"  # legacy name
         if calib_key in attrs:
             data["calib_config"] = DecompositionConfig.from_dict(yaml.safe_load(attrs[calib_key]))
+        if "run" in attrs:
+            data["run"] = yaml.safe_load(attrs["run"])
         return cls(**data)
 
     @property

@@ -85,6 +85,9 @@ class DecompositionResult:
             contrasts that are not a power (CBSS "logcosh").
         config (Optional[DecompositionConfig]): The config that produced this result. Set by
             Decomposition.decompose() and apply(); None for legacy files.
+        run (Optional[Dict[str, Any]]): How this result was produced: code, machine,
+            package versions and runtime (utils.provenance.get_run_record). Set by
+            Decomposition.decompose() and apply(); None for older files.
     """
 
     sources: np.ndarray
@@ -113,6 +116,7 @@ class DecompositionResult:
     native_roa: Optional[np.ndarray] = None
     contrast_exp: Optional[np.ndarray] = None
     config: Optional[DecompositionConfig] = None
+    run: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialise to a plain dict, omitting fields that are still None.
@@ -208,7 +212,7 @@ class DecompositionResult:
     # ------------------------------------------------------------------
 
     def save(self, path: Union[str, Path]) -> None:
-        """Save this result to HDF5, with its config embedded as YAML.
+        """Save this result to HDF5, with its config and run record embedded as YAML.
 
         Args:
             path (Union[str, Path]): Destination file path.
@@ -219,6 +223,8 @@ class DecompositionResult:
         attrs = {"format": _FORMAT, "format_version": 1, "package_version": __version__}
         if self.config is not None:
             attrs["config"] = yaml.safe_dump(self.config.to_dict(), sort_keys=True)
+        if self.run is not None:
+            attrs["run"] = yaml.safe_dump(self.run, sort_keys=False)
         write_h5(path, self.to_dict(), attrs)
 
     @classmethod
@@ -266,6 +272,8 @@ class DecompositionResult:
         data["ext_fact"] = int(data["ext_fact"])
         if "config" in attrs:
             data["config"] = DecompositionConfig.from_dict(yaml.safe_load(attrs["config"]))
+        if "run" in attrs:
+            data["run"] = yaml.safe_load(attrs["run"])
         return cls(**data)
 
     # ------------------------------------------------------------------
@@ -300,8 +308,8 @@ class DecompositionResult:
             spikes_centr, base_centr, gt_matched_indices, roa, and the native
             fields) sliced to the kept units.
             Whole-model fields (whitening, extension_mean, ext_fact,
-            pca_components, pca_mean, emg, timestamps) are carried over
-            unchanged.
+            pca_components, pca_mean, emg, timestamps, config, run) are
+            carried over unchanged.
         """
         mask_or_idx = np.asarray(mask_or_idx)
         idx = np.where(mask_or_idx)[0] if mask_or_idx.dtype == bool else mask_or_idx
@@ -347,6 +355,7 @@ class DecompositionResult:
             native_roa=_sel1d(self.native_roa),
             contrast_exp=_sel1d(self.contrast_exp),
             config=self.config,
+            run=self.run,
         )
 
     def unsupervised_mask(

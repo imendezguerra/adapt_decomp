@@ -13,7 +13,7 @@ from adapt_decomp import __version__
 from adapt_decomp.cbss.config import CBSSConfig
 from adapt_decomp.cbss.data_structure import CBSSResult
 from adapt_decomp.decomposition import DecompositionResult
-from adapt_decomp.utils import write_h5
+from adapt_decomp.utils import read_h5, write_h5
 
 
 def _make_result(
@@ -230,3 +230,33 @@ def test_method_specific_fields_default_to_none():
     assert result.native_roa is None
     assert result.sep_vectors_native is None
     assert result.subset(np.array([True, False, True])).contrast_exp is None
+
+
+def test_run_record_follows_subset_and_every_save(tmp_path):
+    """A re-saved result keeps the record of the run that made it, not of the save."""
+    result = _make_result()
+    result.run = {"kind": "calibration", "system": {"os": "another machine"}}
+    result.subset(np.array([0, 2])).save(tmp_path / "first.h5")
+    DecompositionResult.load(tmp_path / "first.h5").save(tmp_path / "second.h5")
+    assert DecompositionResult.load(tmp_path / "second.h5").run == result.run
+    assert "run" not in result.to_dict()
+
+
+def test_files_without_a_run_record_still_load(tmp_path):
+    _make_result().save(tmp_path / "older.h5")
+    assert DecompositionResult.load(tmp_path / "older.h5").run is None
+
+
+def test_write_h5_compresses_without_changing_values(tmp_path):
+    data = {
+        "spikes": np.zeros((5000, 4), dtype=np.int32),
+        "sources": np.random.randn(50, 4).astype(np.float32),
+        "empty": np.zeros((0, 4), dtype=np.float32),
+        "scalar": np.float32(1.5),
+    }
+    write_h5(tmp_path / "data.h5", data, {})
+    loaded, _ = read_h5(tmp_path / "data.h5")
+    for key, value in data.items():
+        np.testing.assert_array_equal(loaded[key], value)
+        assert loaded[key].dtype == value.dtype
+    assert (tmp_path / "data.h5").stat().st_size < data["spikes"].nbytes / 2

@@ -114,8 +114,8 @@ def write_h5(path: Union[str, Path], data: Dict[str, Any], attrs: Dict[str, Any]
     """Write a nested dict of arrays to an HDF5 file, overwriting it.
 
     Dicts become groups (keys as str), tensors are moved to CPU numpy, and every
-    other value becomes a dataset. Shared by CBSSResult.save() and
-    AdaptationResult.save().
+    other value becomes a dataset, arrays with lossless compression. Shared by
+    DecompositionResult.save() and AdaptationResult.save().
 
     Args:
         path (Union[str, Path]): Destination file path.
@@ -133,7 +133,10 @@ def write_h5(path: Union[str, Path], data: Dict[str, Any], attrs: Dict[str, Any]
                 continue
             if isinstance(value, torch.Tensor):
                 value = value.detach().cpu().numpy()
-            group.create_dataset(str(key), data=value)
+            # Scalars and empty arrays can't be compressed
+            compress = isinstance(value, np.ndarray) and value.ndim > 0 and value.size > 0
+            options = {"compression": "gzip", "compression_opts": 1, "shuffle": True}
+            group.create_dataset(str(key), data=value, **(options if compress else {}))
 
     with h5py.File(path, "w") as f:
         f.attrs.update(attrs)

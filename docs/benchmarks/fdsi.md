@@ -73,9 +73,9 @@ outputs exist, delete the folders of the stages you want to rerun first:
 ## Versions
 
 Every version's results stay in `benchmarks/fdsi/results/<version>/`: per-unit scores
-(`units.csv`), the calibrations' units, every search trial, the tuned configs, and `run.yaml`
-with the adapt_decomp version, commit and config that produced them. Its calibrations,
-searches, spikes and sources are published as `fdsi_benchmark-outputs-<version>` on Zenodo. v1.0.0's outputs, in that
+(`units.csv`), the calibrations' units, every search trial, the calibration and tuned configs, and
+`run.yaml` with the adapt_decomp version, commit, config, machine and package versions that
+produced them. Its calibrations, searches and full `AdaptationResult`s (`.h5`) are published as `fdsi_benchmark-outputs-<version>` on Zenodo. v1.0.0's outputs, in that
 version's layout, are at [10.5281/zenodo.22882323](https://doi.org/10.5281/zenodo.22882323)
 (notebooks at the `v1.0.0` tag); its per-unit scores are in `results/v1.0.0/`.
 

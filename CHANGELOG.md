@@ -32,11 +32,14 @@ both versions found.
 - **Presets**: `AdaptConfig.from_preset("muniverse")`, also `"neuromotion"`, `"wrist"`,
   `"forearm"` and `"fixed"`, now installed with the package.
 - **Command line**: `adapt-decomp`, with `decompose`, `process_data`, `calibrate_and_process`,
-  `optimize_adapt_decomp`, `wandb_sweep` and `data`, which downloads the datasets.
+  `optimize_adapt_decomp`, `wandb_sweep` and `data`, which downloads the datasets. The
+  environment variable `ADAPT_DECOMP_DEVICE`, when set, overrides the configs' `device`.
 - **Spike-train comparison**: `compare_paired_spikes`, `compare_spikes` and `find_duplicates`.
   The first two return RoA, F1, precision and sensitivity for each pair of units.
-- **Configs saved with results**: calibrations and adaptations carry the configs that produced
-  them.
+- **Configs and run records saved with results**: calibrations and adaptations carry the configs
+  that produced them and, in `result.run`, the code version and commit, machine, package versions,
+  input and runtime. A search with `best_result_path` writes its settings to `search_run.yaml`.
+- **Smaller result files**: results are saved with lossless compression.
 - **Plots** of a search: `plot_search_landscape`, `plot_search_front` and
   `plot_search_parameters`.
 - **Repeatable GPU calibration**: a seeded calibration repeats on the same CUDA GPU and software.

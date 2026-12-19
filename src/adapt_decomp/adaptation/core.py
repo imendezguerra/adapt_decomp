@@ -4,6 +4,7 @@ import time
 import warnings
 from copy import copy
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Literal, Optional, Tuple, Union
 
 import numpy as np
@@ -31,6 +32,7 @@ from adapt_decomp.preprocessing import (
     select_channels,
     validate_channel_selection,
 )
+from adapt_decomp.utils.provenance import get_run_record
 from adapt_decomp.utils.utils import resolve_config
 
 
@@ -278,12 +280,7 @@ class AdaptDecomp:
             if a == 0
             else Decomposition.from_config(calib_config).apply(emg_np[:b], calibration, ts_np[:b])
         )
-        outputs.spikes = torch.cat(
-            [torch.as_tensor(head.spikes, dtype=outputs.spikes.dtype), outputs.spikes]
-        )
-        outputs.sources = torch.cat(
-            [torch.as_tensor(head.sources, dtype=outputs.sources.dtype), outputs.sources]
-        )
+        outputs.prepend_calibration(head)
         return outputs, calibration
 
     @property
@@ -500,6 +497,7 @@ class AdaptDecomp:
         if self.config.save_params and self.save_path is None:
             raise ValueError("config.save_params=True requires save_path to be set.")
 
+        started = datetime.now(timezone.utc)
         self.init_data(emg, preprocess, processing_mode)
         dataset = DataLoader(
             self.data, batch_size=self.config.batch_size, shuffle=False, drop_last=False
@@ -544,8 +542,9 @@ class AdaptDecomp:
             self.wh_loss_total, self.sv_loss_total, self.total_loss = self._compute_losses()
 
         outputs = self._format_outputs()
+        outputs.run = get_run_record("adaptation", started, self.config.device, emg.shape)
         if self.config.save_params:
-            self.saver._save(outputs.to_dict())
+            self.saver._save(outputs.to_dict(), outputs.to_attrs())
         return outputs
 
     def run(self) -> AdaptationResult:

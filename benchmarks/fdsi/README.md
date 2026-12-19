@@ -30,4 +30,4 @@ Add `--quick` to any of them for a 20-minute check of the pipeline.
 | `fdsi.py` | FDSI paths, loaders and metrics |
 | `report.py` | The tables and comparisons of the notebooks |
 | `__main__.py`, `pbs/` | `python -m benchmarks.fdsi STAGE`, and PBS Pro array jobs |
-| `results/<version>/` | Each version's scores, search trials, tuned configs and `run.yaml` |
+| `results/<version>/` | Each version's scores, search trials, configs and `run.yaml` (code, machine and settings) |

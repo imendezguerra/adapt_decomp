@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 from copy import copy
+from datetime import datetime, timezone
 from functools import wraps
 from typing import Callable, ClassVar, Dict, List, Optional, Type, TypeVar, Union
 
@@ -35,6 +36,7 @@ from adapt_decomp.spikes.metrics import (
     get_muaps,
     get_pulse_to_noise_ratio,
 )
+from adapt_decomp.utils.provenance import get_run_record
 from adapt_decomp.utils.system import deterministic_algorithms, set_cublas_workspace
 
 # method name -> Decomposition subclass, filled by Decomposition.__init_subclass__
@@ -309,6 +311,7 @@ class Decomposition(ABC):
             DecompositionResult with source signals, spike trains, quality metrics,
             and fitted model parameters (whitening, sep_vectors, centroids).
         """
+        started = datetime.now(timezone.utc)
         emg_np = emg.cpu().numpy() if isinstance(emg, torch.Tensor) else np.asarray(emg)
         emg_t = (
             self._preprocess_emg(emg_np, self.config.fs)
@@ -426,6 +429,7 @@ class Decomposition(ABC):
                 f"Unknown {type(self.config).__name__}.selection: {self.config.selection!r}. "
                 "Expected 'unsupervised', 'supervised', or None."
             )
+        result.run = get_run_record("calibration", started, self._device, emg_np.shape)
         return result
 
     @_deterministic_when_seeded_on_cuda
@@ -440,6 +444,7 @@ class Decomposition(ABC):
         Reuses extension mean, optional PCA, whitening matrix, and separation vectors
         from result. Spike detection is re-run on the projected sources.
         """
+        started = datetime.now(timezone.utc)
         emg_np = emg.cpu().numpy() if isinstance(emg, torch.Tensor) else np.asarray(emg)
         emg_t = (
             self._preprocess_emg(emg_np, self.config.fs)
@@ -476,7 +481,7 @@ class Decomposition(ABC):
         n_mu = sep_vectors.shape[1]
 
         if n_mu == 0:
-            return DecompositionResult(
+            applied = DecompositionResult(
                 sources=np.zeros((emg_wh.shape[0], 0), dtype=np.float32),
                 spikes=np.zeros((emg_wh.shape[0], 0), dtype=np.int32),
                 spikes_dict={},
@@ -494,6 +499,8 @@ class Decomposition(ABC):
                 timestamps=timestamps_t.cpu().numpy() if self.config.save_emg else None,
                 config=copy(self.config),
             )
+            applied.run = get_run_record("application", started, self._device, emg_np.shape)
+            return applied
 
         sources_t = emg_wh @ sep_vectors
         spikes_dict: Dict[int, np.ndarray] = {}
@@ -550,4 +557,5 @@ class Decomposition(ABC):
             applied.dr = get_discharge_rate(spike_trains_dev, timestamps_t).cpu().numpy()
             applied.muaps = self._compute_muaps(spike_trains_dev, emg_original).cpu().numpy()
 
+        applied.run = get_run_record("application", started, self._device, emg_np.shape)
         return applied

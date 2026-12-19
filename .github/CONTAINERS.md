@@ -33,7 +33,8 @@ here is implemented yet.
 Linux kernel, isolated by namespaces and capped by cgroups. It is not a virtual machine.
 On macOS and Windows, Docker Desktop runs a small Linux VM (on Windows through WSL2) and the
 containers run inside it. On the HPC, the job scheduler allocates a node and Apptainer runs
-the image inside that job.
+the image inside that job. For the files, see
+[Where Docker stores everything](#where-docker-stores-everything).
 
 **What the image fixes, and what the host decides:**
 
@@ -69,8 +70,7 @@ companies. Podman Desktop, Rancher Desktop and Colima (macOS) run the same image
 
 **Numerical reproducibility:** amd64 and arm64 use different math libraries, so their
 results agree within tolerance (what the repro test checks), not bit for bit. The reference
-for published numbers is **amd64**. Within amd64, `OPENBLAS_CORETYPE` (Step 9) makes results
-identical across Intel and AMD CPUs.
+for published numbers is **amd64**. Different Intel and AMD CPUs can also differ slightly.
 
 ## Design decisions
 
@@ -263,14 +263,13 @@ docker run --rm adapt-decomp:dev data list
 and read which steps say `CACHED`. Rebuild the wheel after editing a docstring: which steps run
 now? What would happen if the two `COPY` lines were swapped?
 
-If the install fails with `SSL peer certificate ... was not OK`, see
-[Certificate errors](#certificate-errors-while-building).
-
 ### Step 5. Run it on real data
 
 The container can't see your files until you mount them: `-v host-path:container-path`, with
 `:ro` for read-only. This calibrates on the first 5 s of the example recording and adapts the
-rest:
+rest.
+
+Windows (PowerShell):
 
 ```powershell
 docker run --rm `
@@ -282,6 +281,39 @@ docker run --rm `
   --calib_stop 10240 --preset muniverse --out_dir /outputs/docker
 ```
 
+macOS:
+
+```sh
+docker run --rm \
+  -v "$PWD/data/fdsi_example/data:/data:ro" \
+  -v "$PWD/data/fdsi_example/outputs:/outputs" \
+  adapt-decomp:dev calibrate_and_process \
+  /data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
+  --gt /data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
+  --calib_stop 10240 --preset muniverse --out_dir /outputs/docker
+```
+
+Linux:
+
+```sh
+mkdir -p data/fdsi_example/outputs
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -v "$PWD/data/fdsi_example/data:/data:ro" \
+  -v "$PWD/data/fdsi_example/outputs:/outputs" \
+  adapt-decomp:dev calibrate_and_process \
+  /data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
+  --gt /data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
+  --calib_stop 10240 --preset muniverse --out_dir /outputs/docker
+```
+
+On Linux, the image's own user (`mambauser`, from the base image) usually can't write to your
+folder; `--user` runs as you instead, so the run can write and the files are yours. Create the
+outputs folder first: if Docker creates it, it belongs to root and the run can't write to it.
+
+If an input file "does not exist", check the host path: `-v` creates a missing host folder,
+empty, instead of failing. On macOS and Linux, `\` in a path does exactly that.
+
 Everything after the image name goes to `adapt-decomp`, so its paths are **container** paths.
 
 **Check:** `data\fdsi_example\outputs\docker` holds `adapted.h5`, `calibration.h5` and `calibration_config.yaml`.
@@ -290,8 +322,6 @@ Run the same command without Docker and compare the number of units. Then leave 
 
 Your own configs work the same way: mount `configs` at `/configs:ro` and pass
 `--calib_config /configs/cbss.yaml`.
-
-On Linux, add `--user "$(id -u):$(id -g)"`, so that the files written belong to you.
 
 ### Step 6. Look inside when something breaks
 
@@ -308,41 +338,156 @@ OpenBLAS, from Step 1).
 
 ### Step 7. Make it fit to publish
 
-Improve the `Dockerfile` one change at a time, rebuilding after each:
+Three independent changes to the `Dockerfile`. Make one at a time and rebuild after each.
 
-1. **Pin the base image by digest.** Tags can move, digests can't. Get it with
-   `docker buildx imagetools inspect mambaorg/micromamba:2.5-debian12-slim` and write
-   `FROM mambaorg/micromamba:2.5-debian12-slim@sha256:<digest> AS runtime`.
-2. **Make caches writable by any user**, for `--user` and Apptainer. Extend `ENV`:
-    ```dockerfile
-    ENV PATH=/opt/conda/bin:$PATH \
-        PYTHONUNBUFFERED=1 \
-        MPLBACKEND=Agg \
-        MPLCONFIGDIR=/tmp/matplotlib \
-        XDG_CACHE_HOME=/tmp/.cache
-    ```
-3. **Add a `test` stage** at the end of the file. It builds on `runtime`, so it tests the
-   installed wheel, and it is never published:
-    ```dockerfile
-    FROM runtime AS test
-    RUN micromamba install -y -n base -c conda-forge pytest=9.0.3 && micromamba clean --all --yes
-    COPY tests/ /opt/adapt_decomp/tests/
-    WORKDIR /opt/adapt_decomp
-    ENTRYPOINT ["python", "-m", "pytest"]
-    CMD ["-m", "not slow and not repro", "--ignore=tests/benchmarks"]
-    ```
+**1. Pin the base image, so that every build starts from the same one.** The `FROM` image is
+published by someone else, and its tag can change:
+- **Tag** (`2.5-debian12-slim`): a name. Its owners can point it at a new image at any time, so
+  the same `Dockerfile` could give a different result next year.
+- **Digest** (`sha256:…`): a fingerprint of the contents. It always means exactly the same image.
+- **Manifest:** the description of one image for one architecture, listing its layers. A tag that
+  covers several architectures points to an *index*, which is a list of manifests.
 
-```powershell
-docker build --target test -t adapt-decomp:test .
-docker run --rm adapt-decomp:test
-docker run --rm -v "${PWD}\data:/opt/adapt_decomp/data:ro" adapt-decomp:test tests/reproducibility -m repro
+Look up the digests:
+
+```sh
+docker buildx imagetools inspect mambaorg/micromamba:2.5-debian12-slim
 ```
 
-**Check:** the fast tests pass. A test that fails only because it needs a repository file outside
-`tests/` (such as `tests/utils/test_download.py`) belongs in another `--ignore`. The last command
-needs the NeuroMotion data.
+```text
+2.5-debian12-slim  ->  index       sha256:96370c56...   <- use this one
+                       |- amd64    sha256:7bc78f34...
+                       |- arm64    sha256:6e202871...
+                       `- ...
+```
+
+Use the index digest: the `Digest:` line at the top of the output, not one under `Manifests:`.
+Docker then picks the right manifest for each machine; pinning a single architecture's manifest
+would break the build for the other (Step 8).
+
+Put it on the `FROM` line, after the tag, joined with `@` (value from December 2026):
+
+```dockerfile
+FROM mambaorg/micromamba:2.5-debian12-slim@sha256:96370c56a35f5151d9f70885f673e17c44f76c8872e5d29c7808c60519fd2e93 AS runtime
+```
+
+Docker uses the digest and ignores the tag, which stays to show people the version. A pinned image
+no longer gets updates, security fixes included: to update it, look up the digest again and
+replace it.
+
+**2. Set environment variables, so that it works for any user.** With `--user` or Apptainer, the
+user may have no writable home folder in the container, but `/tmp` is writable by everyone.
+
+| Variable | Effect |
+|---|---|
+| `PYTHONUNBUFFERED=1` | Printed output appears immediately |
+| `MPLBACKEND=Agg` | Matplotlib draws to files: there is no screen |
+| `MPLCONFIGDIR`, `XDG_CACHE_HOME` | Caches go to `/tmp` |
+| `ADAPT_DECOMP_DEVICE=cpu` | The CLI uses the CPU, whatever `device` a YAML sets |
+
+**3. Add a `test` stage, to check the image itself.** Each `FROM` starts a stage, and
+`FROM runtime AS test` continues from the finished `runtime` image. One file then gives two images:
+- `runtime`: the one you publish, without pytest or the tests.
+- `test`: the same software plus the tests. They run against the installed wheel, not `src/`.
+
+The `Dockerfile` after the three changes:
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM mambaorg/micromamba:2.5-debian12-slim@sha256:<digest> AS runtime
+ENV PATH=/opt/conda/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    MPLBACKEND=Agg \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    XDG_CACHE_HOME=/tmp/.cache \
+    ADAPT_DECOMP_DEVICE=cpu
+
+# Environment: slow, changes rarely
+COPY environment.runtime.yaml /tmp/env.yaml
+RUN micromamba install -y -n base -f /tmp/env.yaml && micromamba clean --all --yes
+
+# Package: fast, changes often
+COPY dist/*.whl /tmp/dist/
+RUN pip install --no-deps --no-cache-dir /tmp/dist/*.whl
+
+# Recorded in every saved result; last, as they change with every build
+ARG COMMIT=""
+ARG IMAGE=""
+ENV ADAPT_DECOMP_COMMIT=$COMMIT \
+    ADAPT_DECOMP_IMAGE=$IMAGE
+
+WORKDIR /work
+ENTRYPOINT ["adapt-decomp"]
+CMD ["--help"]
+
+# Tests: never published
+FROM runtime AS test
+RUN micromamba install -y -n base -c conda-forge pytest=9.0.3 && micromamba clean --all --yes
+COPY tests/ /opt/adapt_decomp/tests/
+WORKDIR /opt/adapt_decomp
+ENTRYPOINT ["python", "-m", "pytest"]
+CMD ["-m", "not slow and not repro", "-k", "not pack_data", "--ignore=tests/benchmarks"]
+```
+
+Build both images and run the fast tests:
+
+```sh
+docker build --target runtime -t adapt-decomp:dev .    # the image to publish
+docker build --target test -t adapt-decomp:test .      # reuses the cached runtime layers
+docker run --rm adapt-decomp:test
+```
+
+The image has no git repository, so pass it the commit and its own tag for the results to record
+(optional; they are null otherwise):
+
+```sh
+docker build --target runtime -t adapt-decomp:dev \
+  --build-arg COMMIT="$(git describe --always --abbrev=40 --dirty --exclude '*')" \
+  --build-arg IMAGE=adapt-decomp:dev .
+```
+
+Always pass `--target`: without it, Docker builds the last stage, which is now `test`.
+
+Then run the reproducibility test, which needs the NeuroMotion data (`make data`).
+
+Windows (PowerShell):
+
+```powershell
+docker run --rm -v "${PWD}\data:/opt/adapt_decomp/data:ro" adapt-decomp:test tests/reproducibility -m repro -rs
+```
+
+macOS and Linux:
+
+```sh
+docker run --rm -v "$PWD/data:/opt/adapt_decomp/data:ro" adapt-decomp:test tests/reproducibility -m repro -rs
+```
+
+**Check:** the fast tests pass, and the reproducibility run ends with `4 passed`. If it says
+`4 skipped`, the data wasn't found: check the mount path (`-rs` prints the reason).
+
+`-k "not pack_data"` skips two tests that need `scripts/pack_data.py`, which isn't in the image.
+If another test fails only because it needs a repository file outside `tests/`, skip it the same
+way. Any other failure is a real problem. Warnings about unknown marks and the pytest cache are
+harmless.
 
 ### Step 8. Both architectures
+
+`docker build` makes an image for the architecture of the machine it runs on: arm64 on an Apple
+Silicon Mac, amd64 on an Intel or AMD PC. It runs natively there, but on the other architecture it
+is slow (emulated) or fails with `exec format error`. To see which one you built:
+
+```sh
+docker image inspect adapt-decomp:dev --format '{{.Os}}/{{.Architecture}}'
+```
+
+To serve everyone, publish both variants under one tag: `docker pull` then picks the right one for
+each machine, as it already does for the base image (Step 7). The match has two limits:
+- **CPU model:** Docker matches the architecture, not the processor. OpenBLAS picks the fastest
+  routines for the CPU at run time, so results can differ slightly between machines.
+- **GPU:** never used, because the image is CPU-only. On a Mac, containers can't reach the GPU at
+  all, so a native install with `device: mps` may be faster.
+
+Build both variants:
 
 ```powershell
 docker buildx create --use --name multi         # one-off: a builder for several platforms
@@ -354,13 +499,7 @@ the result stays in the build cache.
 
 **Check:** both platforms finish, which means every pin also exists for Linux on ARM.
 
-### Step 9 (optional). Identical numbers across x86 CPUs
-
-`OPENBLAS_CORETYPE=Haswell` makes OpenBLAS use the same routines on every Intel and AMD CPU that
-supports them. It is an x86 name, so set it only in the amd64 variant, through a small
-entrypoint script that checks the architecture. Measure the speed cost first.
-
-### Step 10. HPC (Apptainer)
+### Step 9. HPC (Apptainer)
 
 Once the image is published ([CI/CD](#cicd)):
 
@@ -373,39 +512,33 @@ apptainer exec --bind data:/data:ro,outputs:/outputs adapt-decomp_2.0.0.sif \
 Pull the `.sif` once to shared storage; every job reuses it. Jobs keep their PBS or SLURM
 allocation, and the CLI respects it.
 
-### Certificate errors while building
+### Where Docker stores everything
 
-Some antivirus programs (Norton's Web/Mail Shield, for example) and company proxies re-sign HTTPS
-connections with their own certificate. Windows trusts it, containers don't. To see who signed
-the certificate a container receives:
+Images, containers, volumes and the build cache stay on your machine; only `docker push`, or a
+build with `--push`, uploads anything. On Linux they are in `/var/lib/docker` by default. On macOS
+and Windows they are inside Docker Desktop's VM, whose disk is a file on the host (on macOS, under
+`~/Library/Containers/com.docker.docker/Data/vms`). Don't edit these files by hand: use `docker`
+commands or the Docker Desktop app. Outputs in a mounted folder are ordinary files on the host.
 
-```powershell
-docker run --rm python:3.12-slim bash -c "echo | openssl s_client -connect conda.anaconda.org:443 2>/dev/null | openssl x509 -noout -issuer"
+| Item | What it is | List it |
+|---|---|---|
+| Images | `adapt-decomp:dev` and `:test`, about 3.5 GB each but sharing most layers | `docker images` |
+| Containers | Runs without `--rm`, and the Step 8 builder (`buildx_buildkit_multi0`) | `docker ps -a --size` |
+| Volumes | The Step 8 builder's own build cache | `docker volume ls` |
+| Build cache | Saved layers that make rebuilds fast | `docker buildx du` |
+
+To see what takes space, and free it:
+
+```sh
+docker system df             # space used by each type
+docker buildx use default    # go back to the normal builder
+docker buildx rm multi       # remove the Step 8 builder and its cache
+docker builder prune         # remove unused build cache
 ```
 
-If the issuer is your antivirus or proxy, export its root certificate (public, not a secret) to
-a file outside the repository. Change `Norton` to match the issuer:
-
-```powershell
-$cert = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -match 'Norton' | Select-Object -First 1
-$b64 = [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks')
-"-----BEGIN CERTIFICATE-----`n$b64`n-----END CERTIFICATE-----" | Out-File "$HOME\ca.pem" -Encoding ascii
-```
-
-Then mount it for the install step only. A build secret is never saved in the image, and without
-one the mount is skipped, so the same `Dockerfile` works everywhere:
-
-```dockerfile
-RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt,mode=0444 \
-    micromamba install -y -n base -f /tmp/env.yaml && micromamba clean --all --yes
-```
-
-```powershell
-docker build --secret "id=ca,src=$HOME\ca.pem" --target runtime -t adapt-decomp:dev .
-```
-
-The `test` stage's install needs the same mount. Don't turn certificate checks off instead: the
-build would then accept packages from anyone.
+Removing the builder or the cache only makes the next build slower. While `multi` is selected,
+`docker build` may leave its result in that builder's cache, missing from `docker images`: add
+`--load`, or switch back to `default`.
 
 ## Passing inputs: YAML and the CLI
 
@@ -426,16 +559,14 @@ The alternatives are worse:
 - **A single "run spec" file:** duplicates the CLI and brings container paths back.
 
 **Gaps to fix before the first image release:**
-1. **Device.** The image has no GPU, so a YAML with `device: cuda` or `mps` fails in it. The
-   presets and the config defaults are safe: they use the CPU, or pick what is available. But a
-   calibration made natively with `device: null` records the device it resolved to, for example
-   `"mps"`, so reusing its `calibration_config.yaml` in the container fails. Fix: let
-   `ADAPT_DECOMP_DEVICE`, when set, override `device` in `cli.py`'s `_calib_config` and
-   `_adapt_config`, and set it to `cpu` in the image.
-2. **Provenance.** `adapted.h5` already embeds both configs and the package version. Still
-   missing: the image tag and digest, the command, checksums of the input files and the
-   environment (architecture, torch, numpy, math library, threads). Each command could write
-   them to a `run.yaml` next to its outputs.
+1. **Device (done).** The image has no GPU, so a YAML with `device: cuda` or `mps` would fail in
+   it, including a `calibration_config.yaml` saved by a native GPU run. The image sets
+   `ADAPT_DECOMP_DEVICE=cpu`, which overrides `device` in the CLI. Python scripts run with
+   `--entrypoint python` still set `device` themselves.
+2. **Provenance (done).** Every result embeds its configs and a run record (`result.run`): the
+   command, input, commit, image tag, machine and package versions. The release job must pass the
+   `COMMIT` and `IMAGE` build arguments (Step 7). An image can't contain its own digest: find it
+   from the tag.
 3. **Old calibrations.** Outputs are HDF5, readable outside the container. Calibrations pickled
    by earlier versions still load, but unpickling a file can run code: only load your own.
 4. **Input format.** Only `npz` (an array under the key `emg`) and the NeuroMotion HDF5 are
@@ -578,11 +709,11 @@ Add it to `mkdocs.yml`'s *User guide*, after *Run on a cluster*. Outline:
        ```
    ````
 
-8. **Outputs:** `calibration.h5`, `calibration_config.yaml` and `adapted.h5`, plus `run.yaml`
-   once provenance lands. Load them with `DecompositionResult.load` and `AdaptationResult.load`.
+8. **Outputs:** `calibration.h5`, `calibration_config.yaml` and `adapted.h5`. Load them
+   with `DecompositionResult.load` and `AdaptationResult.load`; `result.run` names the image.
 9. **Use the Python API:** mount a script and run it with `--entrypoint python`.
 10. **Reproduce and cite:** cite the image tag and digest
-    (`docker inspect --format '{{index .RepoDigests 0}}' <image>`), keep `run.yaml`, and expect
+    (`docker inspect --format '{{index .RepoDigests 0}}' <image>`), and expect
     the same numbers on amd64, and agreement within tolerance on arm64.
 11. **On a cluster:** `apptainer pull` / `apptainer exec`, with a PBS and a SLURM job example
     that links to *Run on a cluster*.
@@ -594,7 +725,7 @@ Add it to `mkdocs.yml`'s *User guide*, after *Run on a cluster*. Outline:
     | `exec format error` | Wrong architecture, no emulation | Pull without `--platform`; the image is multi-architecture |
     | `Permission denied` writing outputs (Linux) | Container runs as another user | Add `--user "$(id -u):$(id -g)"` |
     | Very slow on Windows | Data mounted from `C:\` | Keep data in the WSL2 filesystem |
-    | Device error (`cuda`, `mps`) | GPU set in a YAML | The image is CPU-only: set `device: cpu`, or rely on `ADAPT_DECOMP_DEVICE` |
+    | Device error (`cuda`, `mps`) | GPU set in a YAML | The image is CPU-only. The CLI already overrides it (`ADAPT_DECOMP_DEVICE`); in a Python script, set `device="cpu"` |
     | `No such file` for a path that exists | Host path used instead of a container path | Use `/data/...`, `/configs/...`, `/outputs/...` |
 
 ### Other pages to update
@@ -602,11 +733,9 @@ Add it to `mkdocs.yml`'s *User guide*, after *Run on a cluster*. Outline:
 - **`README.md` install section** (shown in `installation.md`): a third route, "Run with a
   container", linking to the new page.
 - **`docs/how-to/run-on-a-cluster.md`:** an Apptainer section next to the conda one.
-- **`docs/how-to/use-the-command-line.md`:** `ADAPT_DECOMP_DEVICE`, and the files each command
-  writes.
+- **`docs/how-to/use-the-command-line.md`:** the files each command writes.
 - **`docs/how-to/index.md`:** a row for the new page.
-- **`CHANGELOG.md`:** the image, `environment.runtime.yaml`, `ADAPT_DECOMP_DEVICE` and the
-  provenance files.
+- **`CHANGELOG.md`:** the image, `environment.runtime.yaml`.
 - **`RELEASING.md`:** the image steps in the overview table and the checklist, the one-off
   GHCR setup, and the policies above.
 - **`CONTRIBUTING.md`:** building and testing the image locally (Steps 3, 4 and 7).
@@ -638,7 +767,6 @@ to the container page as an *advanced* note.
 1. The tutorial's Steps 0–7: a tested image on your machine.
 2. Step 8: both architectures, and compare the quickstart numbers.
 3. `container.yml`: build and test on every PR.
-4. The CLI gaps: `ADAPT_DECOMP_DEVICE` and the provenance files.
+4. The CLI gaps: done (`ADAPT_DECOMP_DEVICE` and the run record).
 5. The release jobs in `publish.yml`, with the `ghcr` environment and a pre-release rehearsal.
 6. User documentation: the new page and the updates above.
-7. Optional: Step 9 (`OPENBLAS_CORETYPE`).

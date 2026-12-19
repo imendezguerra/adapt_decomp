@@ -1,4 +1,4 @@
-"""Best results on disk: promoting and evicting front members, and study snapshots."""
+"""Best results on disk: front members, study snapshots and the search's run record."""
 
 from __future__ import annotations
 
@@ -6,11 +6,42 @@ import pickle
 import shutil
 import threading
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Dict, Iterable
 
 import optuna
+import yaml
 
 from adapt_decomp.adaptation.config import AdaptConfig
+from adapt_decomp.utils import to_yaml_safe
+
+SEARCH_RUN_FILE = "search_run.yaml"
+
+
+def _to_plain(value: Any) -> Any:
+    """value with every nested item YAML-safe: functions by name, other objects by class."""
+    if isinstance(value, dict):
+        return {str(k): _to_plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain(v) for v in value]
+    value = to_yaml_safe(value)
+    if value is None or isinstance(value, (bool, int, float, str, list)):
+        return value
+    return getattr(value, "__name__", type(value).__name__)
+
+
+def save_search_run(best_dir: Path, run: Dict[str, Any], search: Dict[str, Any]) -> None:
+    """Write how a search was run to best_dir/"search_run.yaml", overwriting it.
+
+    Args:
+        best_dir (Path): The search's output directory, already created.
+        run (Dict[str, Any]): Its run record (utils.provenance.get_run_record).
+        search (Dict[str, Any]): Its settings, written under "search".
+
+    Returns:
+        None
+    """
+    with open(best_dir / SEARCH_RUN_FILE, "w", encoding="utf-8") as f:
+        yaml.safe_dump(_to_plain({**run, "search": search}), f, sort_keys=False)
 
 
 def promote_trial(

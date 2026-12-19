@@ -4,12 +4,13 @@ import sys
 
 import numpy as np
 import pytest
+import typer
 import yaml
 from typer.testing import CliRunner
 
 from adapt_decomp.adaptation import AdaptationResult, AdaptConfig
 from adapt_decomp.cbss import CBSSConfig, CBSSResult
-from adapt_decomp.cli import app
+from adapt_decomp.cli import _adapt_config, _calib_config, app
 
 runner = CliRunner()
 
@@ -60,6 +61,9 @@ def test_decompose_then_process_data_from_the_calibration_end(tmp_path, files, s
     )
     assert adapted.config.source_fifo_from_calib
     assert adapted.calib_config.to_dict() == calibration.config.to_dict()
+    assert calibration.run["kind"] == "calibration" and adapted.run["kind"] == "adaptation"
+    assert calibration.run["input"]["file"] == adapted.run["input"]["file"] == "emg.npz"
+    assert calibration.run["input"]["shape"][0] == n_cal
 
 
 def test_calibrate_and_process_covers_the_recording_and_saves_no_ground_truth(
@@ -77,6 +81,7 @@ def test_calibrate_and_process_covers_the_recording_and_saves_no_ground_truth(
     # The saved config is the one passed in: the ground truth stays out of the YAML
     assert CBSSConfig.from_yaml(tmp_path / "out" / "calibration_config.yaml").selection is None
     assert calibration.config.selection is None
+    assert calibration.run["input"]["file"] == adapted.run["input"]["file"] == "emg.npz"
 
 
 def test_preset_and_adapt_config_cannot_both_be_given(tmp_path, files):
@@ -91,6 +96,26 @@ def test_preset_and_adapt_config_cannot_both_be_given(tmp_path, files):
     )  # fmt: skip
     assert result.exit_code != 0
     assert "not both" in result.output
+
+
+@pytest.mark.parametrize("variable, expected", [(None, "mps"), ("", "mps"), ("cpu", "cpu")])
+def test_device_variable_overrides_the_configs_only_when_set(
+    tmp_path, monkeypatch, variable, expected
+):
+    if variable is None:
+        monkeypatch.delenv("ADAPT_DECOMP_DEVICE", raising=False)
+    else:
+        monkeypatch.setenv("ADAPT_DECOMP_DEVICE", variable)
+    CBSSConfig(device="mps").to_yaml(tmp_path / "calib.yaml")
+    AdaptConfig(device="mps").to_yaml(tmp_path / "adapt.yaml")
+    assert _calib_config(tmp_path / "calib.yaml").device == expected
+    assert _adapt_config(None, tmp_path / "adapt.yaml").device == expected
+
+
+def test_device_variable_rejects_an_unknown_device(monkeypatch):
+    monkeypatch.setenv("ADAPT_DECOMP_DEVICE", "gpu")
+    with pytest.raises(typer.BadParameter, match="ADAPT_DECOMP_DEVICE=gpu"):
+        _calib_config(None)
 
 
 @pytest.fixture

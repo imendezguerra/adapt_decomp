@@ -21,6 +21,12 @@ from adapt_decomp.utils.loaders import (
     load_gt,
 )
 from adapt_decomp.utils.download import ARCHIVES, download_data
+from adapt_decomp.utils.provenance import (
+    get_commit,
+    get_packages,
+    get_run_record,
+    get_system,
+)
 from adapt_decomp.utils.system import available_cores, available_memory, cgroup_memory_limit
 from adapt_decomp.utils.plots import (
     plot_sep_vectors_comp,
@@ -47,6 +53,10 @@ __all__ = [
     "load_gt",
     "ARCHIVES",
     "download_data",
+    "get_commit",
+    "get_packages",
+    "get_run_record",
+    "get_system",
     "available_cores",
     "available_memory",
     "cgroup_memory_limit",

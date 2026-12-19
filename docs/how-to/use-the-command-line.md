@@ -38,6 +38,8 @@ functions, and follow its conventions:
   2048 Hz is 10240. A window includes its start and excludes its stop, like a Python slice.
 - **The adaptation config** is `--preset NAME` or `--adapt_config FILE`, not both. With
   neither, `AdaptConfig()`'s defaults apply.
+- **The device** is the configs' `device`. The environment variable `ADAPT_DECOMP_DEVICE`
+  (`cpu`, `cuda` or `mps`), when set, overrides it in every command.
 - **Paths** are relative to the current directory, except those inside a pool YAML, which are
   relative to its `root`.
 - **Exit status**: 0 on success. On an error, the command prints the message and exits with a
@@ -56,7 +58,8 @@ The files the commands read:
 | `--search_config` | YAML of `optimize_adapt_decomp`'s search arguments, e.g. [`configs/sweep_configs/sweep_optuna.yaml`](https://github.com/imendezguerra/adapt_decomp/blob/main/configs/sweep_configs/sweep_optuna.yaml) |
 
 The outputs are the Python objects, saved: load them with `DecompositionResult.load`,
-`AdaptationResult.load` and `AdaptConfig.from_yaml`.
+`AdaptationResult.load` and `AdaptConfig.from_yaml`. Each result also records the command, code and
+machine that produced it ([`result.run`](../guide/overview.md#what-a-saved-result-records)).
 
 ## Calibrate: `decompose`
 

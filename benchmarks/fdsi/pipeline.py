@@ -11,12 +11,12 @@ notebooks, `python -m benchmarks.fdsi` and the PBS jobs call.
 import copy
 import os
 import shutil
-import subprocess
 import time
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
+import h5py
 import numpy as np
 import pandas as pd
 import torch
@@ -27,7 +27,7 @@ from threadpoolctl import threadpool_limits
 
 import adapt_decomp
 from adapt_decomp import AdaptDecomp, Decomposition, DecompositionConfig, DecompositionResult
-from adapt_decomp.adaptation import AdaptConfig
+from adapt_decomp.adaptation import AdaptationResult, AdaptConfig
 from adapt_decomp.adaptation.optimize import (
     DEFAULT_PARAM_SPACE,
     SELECTION_RULES,
@@ -37,6 +37,7 @@ from adapt_decomp.spikes import get_sil
 from adapt_decomp.utils import load_gt
 from adapt_decomp.utils.download import ARCHIVES
 from adapt_decomp.utils.loaders import PooledDatasetMemory
+from adapt_decomp.utils.provenance import get_commit
 from benchmarks.fdsi import fdsi
 from benchmarks.fdsi.fdsi import Recording
 
@@ -226,8 +227,8 @@ def search_dir(cfg: Dict[str, Any], name: str) -> Path:
     return cfg["outputs"] / "searches" / name
 
 
-def result_path(cfg: Dict[str, Any], branch: str, rec: Recording, suffix: str = ".npz") -> Path:
-    """An applied config's spikes and sources (.npz) or per-unit metrics (_units.csv)."""
+def result_path(cfg: Dict[str, Any], branch: str, rec: Recording, suffix: str = ".h5") -> Path:
+    """An applied config's AdaptationResult (.h5) or per-unit metrics (_units.csv)."""
     return cfg["outputs"] / "results" / branch / rec.sub / f"{rec.stub}{suffix}"
 
 
@@ -380,32 +381,22 @@ def apply_one(cfg: Dict[str, Any], branch: str, rec: Recording) -> None:
         outputs = adapter.process_data(emg[n_cal:])
 
     # The whole recording: the calibration's own spikes and sources over its window, then these
-    spikes = np.concatenate([np.asarray(calibration.spikes), outputs.spikes.numpy()])
-    sources = np.concatenate([np.asarray(calibration.sources), outputs.sources.numpy()])
+    outputs.prepend_calibration(calibration)
+    _atomic(result_path(cfg, branch, rec), outputs.save)
 
-    def save(path: Path) -> None:
-        with open(path, "wb") as f:  # a file object, so numpy keeps the temporary name
-            np.savez_compressed(
-                f,
-                spikes=spikes.astype(np.int8),
-                sources=sources.astype(np.float32),
-                gt_unit=np.asarray(calibration.gt_matched_indices, dtype=np.int64),
-            )
-
-    _atomic(result_path(cfg, branch, rec), save)
     score_one(cfg, branch, rec)
 
 
 def score_one(cfg: Dict[str, Any], branch: str, rec: Recording) -> pd.DataFrame:
-    """Score one applied config's saved spikes and sources against the ground truth (RoA over
+    """Score one applied config's saved result against the ground truth (RoA over
     several windows, SIL), writing and returning its per-unit metrics."""
     grid = cfg["grid"]
-    saved = np.load(result_path(cfg, branch, rec))
-    spikes, sources, gt_unit = saved["spikes"], saved["sources"], saved["gt_unit"]
+    saved = AdaptationResult.load(result_path(cfg, branch, rec))
+    spikes, gt_unit = saved.spikes.numpy(), saved.gt_matched_indices
     config = applied_config(cfg, branch)
     sil = get_sil(
-        torch.from_numpy(sources),
-        torch.from_numpy(spikes.astype(np.float32)),
+        saved.sources,
+        saved.spikes.float(),
         config.spike_min_dist,
         peak_power=config.spike_det_exp,
     ).numpy()
@@ -431,23 +422,28 @@ def _concat(frames: List[pd.DataFrame], columns: Optional[List[str]] = None) -> 
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
 
 
-def _git_commit() -> Optional[str]:
-    """The repository's commit, with "-dirty" if it has uncommitted changes; None outside git."""
-    try:
-        run_git = lambda *a: subprocess.run(  # noqa: E731
-            ["git", *a], cwd=REPO_ROOT, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        return run_git("rev-parse", "HEAD") + ("-dirty" if run_git("status", "--porcelain") else "")
-    except (OSError, subprocess.CalledProcessError):
-        return None
+def _distinct_environments(cfg: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """The distinct "system" and "packages" of the saved calibrations' and results' run
+    records: one of each, unless the jobs ran on different machines."""
+    paths = [calibration_path(cfg, rec) for rec in recordings(cfg)]
+    paths += [result_path(cfg, branch, rec) for branch, rec in tasks(cfg, "apply")]
+    distinct: Dict[str, List[Dict[str, Any]]] = {"system": [], "packages": []}
+    for path in filter(Path.exists, paths):
+        with h5py.File(path, "r") as f:
+            run = yaml.safe_load(f.attrs.get("run", "{}"))
+        for key, values in distinct.items():
+            if key in run and run[key] not in values:
+                values.append(run[key])
+    return distinct
 
 
 def collect(cfg: Dict[str, Any]) -> Path:
     """Gather the outputs into cfg["results"]: units.csv (per unit and applied config),
-    calibration_units.csv, trials.csv (every search's trials), configs/<search>.yaml and
-    run.yaml (what produced them). Scores any saved result without metrics (e.g. downloaded).
+    calibration_units.csv, trials.csv (every search's trials), configs/<search>.yaml,
+    configs/calibration_config.yaml and run.yaml (what produced them). Scores any saved result without metrics (e.g. downloaded).
     """
     results = cfg["results"]
+    commit = get_commit()  # before writing to the results, which git tracks
     calib = [
         pd.read_csv(calibration_path(cfg, rec, "_units.csv"))
         for rec in recordings(cfg)
@@ -468,6 +464,7 @@ def collect(cfg: Dict[str, Any]) -> Path:
     columns.insert(columns.index("gt_unit") + 1, "roa_calib")
 
     (results / "configs").mkdir(parents=True, exist_ok=True)
+    calib_config(cfg).to_yaml(results / "configs" / "calibration_config.yaml")
     trials = []
     for name in cfg["searches"]:
         if search_dir(cfg, name).exists():
@@ -484,10 +481,11 @@ def collect(cfg: Dict[str, Any]) -> Path:
     run = {
         "version": cfg["version"],
         "adapt_decomp": adapt_decomp.__version__,
-        "commit": _git_commit(),
+        "commit": commit,
         "date": date.today().isoformat(),
         "data_doi": ARCHIVES["fdsi_benchmark-data"][0],
         "labels": {branch: config_label(cfg, branch) for branch in branches(cfg)},
+        **_distinct_environments(cfg),
         "config": {k: v for k, v in cfg.items() if k not in ("outputs", "results")},
     }
     with open(results / "run.yaml", "w", encoding="utf-8") as f:

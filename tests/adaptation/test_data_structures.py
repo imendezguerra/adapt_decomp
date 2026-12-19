@@ -459,3 +459,21 @@ def test_adaptation_result_requires_sources_or_ipts():
             preprocess_time_ms=torch.zeros(batches),
             total_time_ms=torch.rand(batches),
         )
+
+
+def test_prepend_calibration_covers_the_recording_and_keeps_dtypes():
+    """The calibration's numpy spikes and sources go first; losses are left alone."""
+    from types import SimpleNamespace
+
+    from adapt_decomp.adaptation.data_structures import AdaptationResult
+
+    times = {f"{k}_time_ms": torch.zeros(2) for k in ("preprocess", "wh", "sv", "sd", "total")}
+    result = AdaptationResult(
+        spikes=torch.ones(4, 2, dtype=torch.int32), sources=torch.ones(4, 2), **times
+    )
+    head = SimpleNamespace(spikes=np.zeros((3, 2), np.int32), sources=np.zeros((3, 2), np.float64))
+    result.prepend_calibration(head)
+
+    assert result.spikes[:, 0].tolist() == [0, 0, 0, 1, 1, 1, 1]
+    assert result.spikes.dtype == torch.int32 and result.sources.dtype == torch.float32
+    assert result.sources.shape == (7, 2) and len(result.total_time_ms) == 2

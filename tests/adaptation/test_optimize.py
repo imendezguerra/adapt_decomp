@@ -10,6 +10,7 @@ from unittest.mock import patch
 import numpy as np
 import optuna
 import pytest
+import yaml
 
 from adapt_decomp.adaptation.data_structures import AdaptationResult
 from adapt_decomp.adaptation.optimize import (
@@ -310,7 +311,18 @@ def test_single_objective_search_over_a_memory_pool(make_memory_pool, tmp_path):
         assert isinstance(output, AdaptationResult)
         assert output.spikes.shape[1] == 1 and output.roa.shape == (1,)
         assert (best_dir / f"{name}.h5").exists()
+        assert output.run["kind"] == "adaptation"
     assert (best_dir / "config.yaml").exists() and (best_dir / "study.pkl").exists()
+
+    # What the config and study don't hold: the search's settings
+    run = yaml.safe_load((best_dir / "search_run.yaml").read_text())
+    assert run["kind"] == "search" and run["runtime_s"] > 0
+    assert run["input"]["dataset_a"]["shape"] == list(pool["dataset_a"].emg.shape)
+    search = run["search"]
+    assert search["objectives"] == ["total_loss"] and search["n_trials"] == 4
+    assert search["random_seed"] == 1909 and search["unit_selection"] == "unsupervised"
+    assert search["initial_params"] == [pytest.approx(V10_WINNER)]
+    assert search["base_config"]["batch_ms"] == base_config.batch_ms
     assert not best_dir.with_name("best_temp").exists()
 
 
@@ -356,6 +368,9 @@ def test_pareto_search_over_a_disk_pool(make_disk_dataset, make_optimize_kwargs,
     assert AdaptationResult.load(best_dir / f"trial_{min(on_disk)}" / "a.h5").wh_loss is not None
     assert (best_dir / "study.pkl").exists() and not best_dir.with_name("front_temp").exists()
     assert result.outputs is None
+    run = yaml.safe_load((best_dir / "search_run.yaml").read_text())
+    assert run["input"]["a"]["file"] == pool["a"].path_emg.name
+    assert run["search"]["selection"] == "knee"
 
     knee = _select_knee(result.pareto_front)
     assert result.best_config.wh_learning_rate == pytest.approx(knee.params["wh_learning_rate"])
