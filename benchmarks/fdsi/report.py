@@ -2,6 +2,7 @@
 with readable labels, paired per-unit comparisons, per-recording unit counts, version
 comparisons and search summaries. Reads only the results in git, never the outputs."""
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -101,7 +102,40 @@ def load_results(version: str, results_root: Path = RESULTS_ROOT) -> Dict[str, A
     return results
 
 
+def latest_version(results_root: Path = RESULTS_ROOT) -> str:
+    """The latest released version with results (a "-quick" run is not one), e.g. "v2.0.0"."""
+    versions = [
+        tuple(int(n) for n in path.parent.name[1:].split("."))
+        for path in Path(results_root).glob("v*/run.yaml")
+        if re.fullmatch(r"v\d+\.\d+\.\d+", path.parent.name)
+    ]
+    return "v" + ".".join(str(n) for n in max(versions))
+
+
 # Summaries
+
+
+def format_summary(values: pd.Series) -> str:
+    """Values as "mean ± standard deviation (median)", with 2 decimals."""
+    return f"{values.mean():.2f} ± {values.std():.2f} ({values.median():.2f})"
+
+
+def docs_values(version: str) -> Dict[str, str]:
+    """The values that the documentation pages quote, filled in by docs/hooks.py.
+
+    Args:
+        version (str): The version, a folder of results/, e.g. "v2.0.0".
+
+    Returns:
+        Dict[str, str]: "fdsi.version", "fdsi.n_units" (calibrated units) and, per applied
+        config, "fdsi.roa.<config>" (RoA over the whole recording in %, see format_summary).
+    """
+    units = load_results(version)["units"].groupby("branch")[ROA_PCT]
+    return {
+        "fdsi.version": version,
+        "fdsi.n_units": str(units.size().max()),
+        **{f"fdsi.roa.{branch}": format_summary(roa) for branch, roa in units},
+    }
 
 
 def summary_by_config(

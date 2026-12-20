@@ -63,7 +63,9 @@ adapt_config.source_fifo_from_calib = True  # the EMG below starts where calibra
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
 # Adapt from the end of the calibration window
 adapted = adapter.process_data(emg[CAL_END:])
-print(adapted.spikes.shape, f"{adapted.total_time_ms.float().mean():.1f} ms per 100 ms batch")
+time_ms = adapted.total_time_ms
+print(adapted.spikes.shape)
+print(f"{time_ms.mean():.2f} ± {time_ms.std():.2f} ({time_ms.median():.2f}) ms per 100 ms batch")
 # --8<-- [end:adapt]
 
 # --8<-- [start:one-call]
@@ -110,7 +112,8 @@ from adapt_decomp.spikes import compare_paired_spikes, get_sil
 gt_paired = gt_spikes[CAL_END:, calibration.gt_matched_indices]
 for name, result in (("no adaptation", fixed), ("adapted", adapted)):
     roa = compare_paired_spikes(gt_paired, result.spikes.numpy(), fs=FS, tol_spike_ms=2).roa
-    print(f"{name}: mean RoA after calibration {100 * roa.mean():.1f} %")
+    roa = 100 * roa  # in %
+    print(f"{name}: RoA {roa.mean():.2f} ± {np.std(roa, ddof=1):.2f} ({np.median(roa):.2f}) %")
 # --8<-- [end:evaluate]
 
 # --8<-- [start:evaluate-window]

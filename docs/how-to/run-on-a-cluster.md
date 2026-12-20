@@ -21,7 +21,7 @@ cores become torch threads per run (on FDSI, with identical spikes). See
 
 ## Many recordings: array jobs
 
-The [FDSI benchmark](../benchmarks/fdsi.md) is a complete template:
+The [FDSI benchmark](../benchmarks/fdsi/reproduce.md#run-on-a-pbs-cluster) is a complete template:
 
 - `config.yaml` declares the experiment;
 - `python -m benchmarks.fdsi <stage>` runs one chunk of tasks per array index (`--index`,

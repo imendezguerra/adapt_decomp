@@ -26,7 +26,7 @@ ARCHIVES: Dict[str, Tuple[str, str, float]] = {
     "fdsi_benchmark-outputs-v2.0.0": (
         "10.5281/zenodo.25392938",
         "fdsi_benchmark/outputs/v2.0.0",
-        4.36,
+        4.12,
     ),
 }
 

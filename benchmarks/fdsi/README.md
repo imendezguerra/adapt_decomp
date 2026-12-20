@@ -1,31 +1,25 @@
 # FDSI benchmark
 
-`adapt_decomp` on the FDSI dataset's 100 recordings with ground truth: calibration,
-hyperparameter searches and application, as four notebooks that each show a stage on one
-recording and then run it on all of them, or from the command line and as PBS array jobs. The
-[documentation site](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/) renders
-the notebooks with their results.
+`adapt_decomp` on 100 simulated HD-EMG recordings with known spike trains. Start with the
+documentation:
 
-From the repository root, with the `adapt_decomp` environment active:
+- [Overview](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/): what was tested, and the
+  main results.
+- [See the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/): no
+  download needed.
+- [Download the data](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/data/): the
+  recordings, their decompositions or both.
+- [Reproduce the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/reproduce/):
+  the commands, their options and PBS clusters.
 
-```sh
-adapt-decomp data get fdsi_benchmark-data   # the recordings, about 10 GB
-
-python -m benchmarks.fdsi calibrate --workers 8
-python -m benchmarks.fdsi search            # optional: else the published configs apply
-python -m benchmarks.fdsi apply --workers 8
-python -m benchmarks.fdsi collect           # writes results/<version>/
-
-bash benchmarks/fdsi/pbs/submit.sh          # or all of it on PBS Pro
-```
-
-Add `--quick` to any of them for a 20-minute check of the pipeline.
+## Files
 
 | File | Holds |
 |---|---|
 | `config.yaml` | The experiment, and its `quick` version |
 | `0_dataset.ipynb` | Description and plots of the dataset |
-| `1_calibrate.ipynb` … `4_results.ipynb` | The stages, then the results |
+| `1_calibrate.ipynb`, `2_search.ipynb`, `3_apply.ipynb` | Each step, shown on an example |
+| `4_results.ipynb` | The results |
 | `pipeline.py` | The stages, one function per task, and `run` |
 | `fdsi.py` | FDSI paths, loaders and metrics |
 | `report.py` | The tables and comparisons of the notebooks |

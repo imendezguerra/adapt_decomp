@@ -13,9 +13,9 @@ and tuned settings change on purpose, so results differ from 1.0.0: see
 [Results that change](#results-that-change) and [Upgrading from 1.0.0](#upgrading-from-100).
 
 On the [FDSI benchmark](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/)
-(100 recordings), the `muniverse` settings track units with a mean rate of agreement (RoA) of
-84.0 %, against 79.6 % for the best 1.0.0 settings tuned without ground truth, over the 754 units
-both versions found.
+(100 recordings), the `muniverse` settings track units with a rate of agreement (RoA) of
+83.98 ± 27.16 (97.66) %, against 79.62 ± 27.36 (95.37) % for the best 1.0.0 settings tuned without
+ground truth: mean ± standard deviation (median) over the 754 units both versions found.
 
 ### Added
 

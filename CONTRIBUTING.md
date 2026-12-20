@@ -95,6 +95,10 @@ The site (https://imendezguerra.github.io/adapt_decomp/) is built with MkDocs Ma
 - Notebooks: the paper example (`notebooks/original_tutorial/`) and the benchmark's dataset and results notebooks are added from
   outside `docs/` by `docs/hooks.py`, and rendered from their stored outputs (they are not
   executed by the build). Re-run a notebook and commit its outputs to update its page.
+- Benchmark values: pages quote them as placeholders, such as `{{ fdsi.version }}` or
+  `{{ fdsi.roa.sv_mean }}`, which `docs/hooks.py` fills in from the latest version in
+  `benchmarks/fdsi/results/`. `README.md` and `CHANGELOG.md` hold the numbers themselves, checked by
+  `tests/benchmarks/test_docs_values.py`.
 - Figures: the plots on the *Plot results* page (`docs/assets/how-to/*.png`) are the ones
   `docs/snippets/workflow.py` saves to `data/fdsi_example/outputs/docs-example/`. After changing
   its plot sections, run it and copy them over.

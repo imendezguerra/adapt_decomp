@@ -76,6 +76,7 @@ plugins:
             filters: ["!^_"]
             heading_level: 2
   - mkdocs-jupyter:
+      ignore_h1_titles: true  # Menu names come from nav, not the notebooks\' headings
       execute: false
       include_source: true
 
@@ -104,11 +105,6 @@ nav:
   - Getting started:
       - Installation: getting-started/installation.md
       - Quickstart: getting-started/quickstart.md
-  - API Concepts:
-      - Overview: guide/overview.md
-      - Calibration: guide/calibration.md
-      - Adaptation: guide/adaptation.md
-      - Hyperparameter optimisation: guide/optimisation.md
   - User guide:
       - how-to/index.md
       - Calibrate a recording: how-to/calibrate-a-recording.md
@@ -119,16 +115,22 @@ nav:
       - Process online: how-to/process-online.md
       - Use the command line: how-to/use-the-command-line.md
       - Run on a cluster: how-to/run-on-a-cluster.md
-  - Examples:
-      - "Paper example: NeuroMotion wrist staircase": notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb
+  - Paper example: notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb
   - FDSI benchmark:
       - Overview: benchmarks/fdsi.md
-      - 0. Dataset: benchmarks/fdsi/0_dataset.ipynb
-      - 1. Calibration: benchmarks/fdsi/1_calibrate.ipynb
-      - 2. Search: benchmarks/fdsi/2_search.ipynb
-      - 3. Apply: benchmarks/fdsi/3_apply.ipynb
-      - 4. Results: benchmarks/fdsi/4_results.ipynb
-      - Running the benchmark: benchmarks/fdsi/running.md
+      - See the results: benchmarks/fdsi/4_results.ipynb
+      - Download the data: benchmarks/fdsi/data.md
+      - Reproduce the results: benchmarks/fdsi/reproduce.md
+      - How it works:
+          - Dataset: benchmarks/fdsi/0_dataset.ipynb
+          - Calibration: benchmarks/fdsi/1_calibrate.ipynb
+          - Search: benchmarks/fdsi/2_search.ipynb
+          - Application: benchmarks/fdsi/3_apply.ipynb
+  - API Concepts:
+    - Overview: guide/overview.md
+    - Calibration: guide/calibration.md
+    - Adaptation: guide/adaptation.md
+    - Hyperparameter optimisation: guide/optimisation.md
   - API reference:
       - reference/index.md
       - Calibration: reference/cbss.md

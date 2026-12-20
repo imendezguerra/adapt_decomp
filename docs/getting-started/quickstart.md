@@ -80,7 +80,8 @@ sources, which come right before them.
 ```
 
 ```text
-torch.Size([174080, 13]) 16.3 ms per 100 ms batch
+torch.Size([174080, 13])
+16.39 ± 4.25 (15.97) ms per 100 ms batch
 ```
 
 ## 6. Or in one call
@@ -118,15 +119,15 @@ The `fixed` preset switches every adaptation off: the calibration is applied as 
 ## 8. Score
 
 Each unit's spikes are compared with those of the simulated motor unit it tracks, over the
-adapted samples after the calibration window.
+adapted samples after the calibration window, shown as mean ± standard deviation (median) over units.
 
 ```python
 --8<-- "workflow.py:evaluate"
 ```
 
 ```text
-no adaptation: mean RoA after calibration 35.4 %
-adapted: mean RoA after calibration 98.9 %
+no adaptation: RoA 35.38 ± 13.73 (29.94) %
+adapted: RoA 98.92 ± 0.78 (99.22) %
 ```
 
 As the wrist moves, the motor unit action potentials of the fixed calibration drift away from those observed during the calibration. Adaptation aims to correct this batch by batch. The [benchmark results](../benchmarks/fdsi/4_results.ipynb) show the same comparison over 100

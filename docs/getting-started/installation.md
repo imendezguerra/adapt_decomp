@@ -36,9 +36,10 @@ adapt-decomp data get fdsi_example-data    # the quickstart's recording
 | `fdsi_example-data` | 70 MB | One FDSI recording with its ground truth | [Quickstart](quickstart.md), [user guide](../how-to/index.md) | [10.5281/zenodo.25392999](https://doi.org/10.5281/zenodo.25392999) |
 | `neuromotion-data` | 1.6 GB | The NeuroMotion simulation of the paper and its calibration | [Paper example](../notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb) | [10.5281/zenodo.22880910](https://doi.org/10.5281/zenodo.22880910) |
 | `fdsi_benchmark-data` | 10.3 GB | The 100 FDSI recordings with their ground truth | [FDSI benchmark](../benchmarks/fdsi.md) | [10.5281/zenodo.22882346](https://doi.org/10.5281/zenodo.22882346) |
-| `fdsi_benchmark-outputs-v2.0.0` | 4.4 GB | The v2.0.0 benchmark's calibrations, searches, and spikes and sources | Re-scoring the [FDSI benchmark](../benchmarks/fdsi.md), or rerunning it from any stage | [10.5281/zenodo.25392938](https://doi.org/10.5281/zenodo.25392938) |
+| `fdsi_benchmark-outputs-v2.0.0` | 4.1 GB | The v2.0.0 benchmark's calibrations, searches, and spikes and sources | Loading the [FDSI benchmark](../benchmarks/fdsi.md)'s published results | [10.5281/zenodo.25392938](https://doi.org/10.5281/zenodo.25392938) |
 
-The DOIs are those of the archive versions `adapt-decomp data` downloads.
+The DOIs are those of the archive versions `adapt-decomp data` downloads. For the benchmark's,
+[Download the data](../benchmarks/fdsi/data.md) shows how to load each one.
 
 Each archive unpacks to `data/<dataset>/`; the `-data` ones include a `README.md` describing their
 files. Run

@@ -10,7 +10,7 @@
 <!-- --8<-- [start:overview] -->
 adapt_decomp decomposes high-density electromyography (HD-EMG) into motor unit firings during
 dynamic contractions, in real time: on the paper's simulated contraction (320 channels, 18 motor
-units), adapting a 100 ms batch takes 16 ± 3 ms on a CPU, excluding preprocessing
+units), adapting a 100 ms batch takes 15.74 ± 3.31 ms on a CPU, excluding preprocessing
 ([timings](https://imendezguerra.github.io/adapt_decomp/notebooks/original_tutorial/adaptive_emg_decomp_dyn_example/#23-evaluate-execution-time-per-batch-and-method)).
 It calibrates a decomposition on a short window, then adapts it batch by batch as the contraction
 changes, as described in [Mendez Guerra et al., J. Neural Eng., 2024](https://dx.doi.org/10.1088/1741-2552/ad5ebf).
@@ -93,13 +93,18 @@ shows them, and `adapt-decomp data get <archive>` downloads one into `data/`. Se
 
 ## FDSI benchmark
 
-[`benchmarks/fdsi/`](https://github.com/imendezguerra/adapt_decomp/tree/main/benchmarks/fdsi)
-runs `adapt_decomp` on 100 synthetic HD-EMG recordings with ground truth (5 subjects × 5
-contractions × 4 SNR levels): four notebooks that show each stage on one recording and run it on
-all of them, also from the command line or on a PBS cluster. Each version's results are in
-`benchmarks/fdsi/results/`. See its
-[description](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/) and
-[results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/).
+`adapt_decomp` on 100 simulated HD-EMG recordings with known spike trains. The
+[overview](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/) explains what was tested.
+
+- [See the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/): no
+  download needed.
+- [Download the data](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/data/): the
+  recordings, their decompositions or both.
+- [Reproduce the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/reproduce/):
+  rerun everything, or only part of it.
+
+The code and each version's scores are in
+[`benchmarks/fdsi/`](https://github.com/imendezguerra/adapt_decomp/tree/main/benchmarks/fdsi).
 
 ## Contributing
 
