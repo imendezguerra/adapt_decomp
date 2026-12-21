@@ -50,6 +50,8 @@ features, `PATCH` for bug fixes. The version lives in:
 
 - `src/adapt_decomp/__init__.py` (`__version__`), which `pyproject.toml` reads;
 - `CITATION.cff` (`version:` and `date-released:`);
+- the image tag in `README.md` and `docs/how-to/run-in-a-container.md`;
+- the software citation in `README.md` (`version` and `year`);
 - `CHANGELOG.md` (a `## [X.Y.Z] - YYYY-MM-DD` section, from `[Unreleased]`).
 
 Each data archive has its own version, set on its Zenodo record and bumped only when that

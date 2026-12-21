@@ -27,8 +27,9 @@ ground truth: mean ± standard deviation (median) over the 754 units both versio
   in memory or on disk. It can select which units to score (`unit_selection`), choose the Pareto
   front member (`selection`), start from known settings (`initial_params`), spread over cores
   (`n_cores`) and check memory before it starts.
-- **Adapting from the end of the calibration window**: `AdaptConfig.source_fifo_from_calib`, and
-  `start`/`stop` for each recording of a search pool.
+- **Adapting from any sample**: `adapt_start` and `adapt_end` in `process_data`,
+  `calibrate_and_process`, their commands and each recording of a search pool. The calibration is
+  applied as it is up to `adapt_start`, and the adaptation continues from those samples.
 - **Presets**: `AdaptConfig.from_preset("muniverse")`, also `"neuromotion"`, `"wrist"`,
   `"forearm"` and `"fixed"`, now installed with the package.
 - **Command line**: `adapt-decomp`, with `decompose`, `process_data`, `calibrate_and_process`,
@@ -56,7 +57,10 @@ ground truth: mean ± standard deviation (median) over the 754 units both versio
   300, were 100), whitens in double precision, and removes duplicates differently: spikes must
   coincide within 0.5 ms (was 10 ms), and only the best unit of each group is kept.
 - **`calibrate_and_process` adapts from the end of the calibration window**, and returns the
-  calibration's output up to there. `adapt_from="emg_start"` restores the 1.0.0 behaviour.
+  calibration's output up to there. `adapt_start=0` adapts the whole
+  recording, as 1.0.0 did.
+- **The first adapted batches detect spikes with the sources that come before them**, from the
+  calibration or from the samples before `adapt_start`. In 1.0.0 they started with none.
 - **The presets are retuned.** `centroid_momentum` is 0.8 in `neuromotion`, `wrist` and `forearm`
   (was 0.95). `muniverse` takes the benchmark's new tuning: `wh_learning_rate` 3.6e-2 (was
   4.7e-4), `sv_learning_rate` 5.3e-3 (was 1.0e-3), `centroid_momentum` 0.7 (was 0.95) and

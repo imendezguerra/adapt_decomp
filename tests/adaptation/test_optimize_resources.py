@@ -75,14 +75,15 @@ def test_emg_shape_reads_the_npz_header(tmp_path):
         emg_shape(path, "mat")
 
 
-def test_disk_entry_shape_counts_only_its_start_stop_samples(make_disk_dataset):
-    """The memory check sizes a disk entry's run by the samples it adapts."""
+def test_disk_entry_shape_counts_its_samples_up_to_adapt_end(make_disk_dataset):
+    """The memory check sizes a disk entry's run by every sample up to adapt_end:
+    the calibration is applied before adapt_start, then the rest is adapted."""
     from dataclasses import replace
 
     entry = make_disk_dataset("a")
     n_samples, *rest = _dataset_shape(entry)
-    window = replace(entry, start=10, stop=n_samples - 5)
-    assert _dataset_shape(window) == (n_samples - 15, *rest)
+    window = replace(entry, adapt_start=10, adapt_end=n_samples - 5)
+    assert _dataset_shape(window) == (n_samples - 5, *rest)
 
 
 def test_disk_and_memory_pools_plan_the_same_runs(make_disk_dataset, make_memory_pool, allow_cores):

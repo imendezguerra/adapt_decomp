@@ -17,10 +17,8 @@ from adapt_decomp import AdaptDecomp
 from adapt_decomp.adaptation import AdaptConfig
 
 adapt_config = AdaptConfig.from_preset("muniverse")
-adapt_config.source_fifo_from_calib = True  # the EMG starts where calibration ends
-
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
-result = adapter.process_data(emg[5 * 2048 :])  # after a 5 s calibration window
+result = adapter.process_data(emg, adapt_start=5 * 2048)  # after a 5 s calibration window
 ```
 
 The calibration's own config (`calibration.config`) sets the fields the adaptation must share
@@ -45,18 +43,40 @@ need them: `compute_loss=False` skips them, for speed.
 
 ## Where to start adapting
 
-`process_data` adapts over exactly the EMG it is given, from its first sample. Where it starts
-is chosen by slicing that EMG. For a recording calibrated on its samples `[a, b)`:
+`adapt_start` and `adapt_end` are the first adapted sample and one past the last, in samples of
+the EMG you pass. The start can be before, inside or after the calibration window `[a, b)`:
 
-| Call | Output over `[0, b)` | Adapts |
-|---|---|---|
-| `process_data(emg)` | Adapted, like every other sample | From the first sample of `emg` |
-| `process_data(emg[b:])`, with `source_fifo_from_calib=True` | Not returned: prepend the calibration's output to score the whole recording | From `b` |
-| `calibrate_and_process(emg, ..., calib_indices)` | CBSS's: the calibration's own output, or `CBSS.apply` over `emg[:b]` when `a > 0` | From `b` (`adapt_from="calib_end"`, the default) |
-| `calibrate_and_process(..., adapt_from="emg_start")` | Adapted | From the first sample of `emg` |
+```text
+sample           0            a                 b                                  N
+EMG              |------------[  calibration    )----------------------------------|
 
-Starting at `b` is the usual choice: the model starts from the samples it was just calibrated
-on, and the adapted output is never scored on the calibration window itself.
+adapt_start = b  |<----- calibration applied --->|<-------------- adapted -------->|
+adapt_start < a  |<- applied ->|<--------------------------- adapted ------------->|
+a < start < b    |<------- applied ------>|<-------------------- adapted --------->|
+adapt_start > b  |<----------- calibration applied ------------>|<--- adapted ---->|
+adapt_start = 0  |<--------------------------------- adapted --------------------->|
+```
+
+The result covers `[0, adapt_end)`: the calibration applied, without adapting, up to
+`adapt_start`, then the adapted samples. The losses and the per-batch values cover only the
+adapted samples.
+
+`process_data` starts at 0 by default, and `calibrate_and_process` at `"calib_end"`, the end of
+the calibration window. That is the usual choice: the model starts from the samples it was just
+calibrated on, and the adapted samples can be scored apart from them.
+
+### What the first batch starts from
+
+The adaptation compares each batch with the samples just before it, kept in two buffers: the
+latest EMG, for the whitening, and the latest sources, for the spike detection.
+
+| `adapt_start` | The buffers start with |
+|---|---|
+| 0 | The last samples of the calibration window |
+| Above 0 | The last samples before `adapt_start`, from the applied calibration |
+
+Filling them takes `fifo_samples + ext_fact` samples, about 1 s by default; an `adapt_start`
+above 0 but below that raises an error.
 
 ### In one call
 
@@ -64,8 +84,8 @@ on, and the adapted output is never scored on the calibration window itself.
 adaptation together. It decomposes `emg[calib_indices]` with `calib_config` (a `CBSSConfig`
 or `SCDConfig`), keeps the units `calib_config.selection` selects (see
 [Keeping the reliable units](calibration.md#keeping-the-reliable-units)), builds the model and
-adapts from the end of the window, seeding the source FIFO itself. It returns the adaptation's
-output over the whole recording and the calibration:
+adapts from the end of the window, or from the sample given as `adapt_start`. It returns the
+result over the whole recording and the calibration:
 
 ```python
 --8<-- "workflow.py:one-call"
@@ -102,7 +122,6 @@ and the momentum.
 | `adapt_sv` | True | Whether the separation vectors adapt | False to freeze them |
 | `adapt_sd` | True | Whether the spike detection centroids adapt | False to freeze them |
 | `batch_ms` | 100 | Batch duration, in ms | Shorter for lower latency; the tuned learning rates assume their batch duration |
-| `source_fifo_from_calib` | False | Whether the first batch sees the calibration's last sources, to detect spikes at its start | True when the EMG starts where the calibration window ends |
 | `compute_loss` | True | Whether to compute the losses | False in real time |
 | `device` | None | Compute device; None picks CUDA, then MPS, then the CPU | |
 | `save_params` | False | Whether to write the model of every batch to an HDF5 file (`save_path`) | To study how the model changes |

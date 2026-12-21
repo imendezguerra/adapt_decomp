@@ -71,25 +71,22 @@ share the settings or reuse them, as step 6 does from the shell.
 ## 5. Adapt
 
 `from_calibration` builds the [adaptation](../guide/adaptation.md) from the calibration, with
-the `muniverse` preset, tuned on this dataset. `process_data` adapts over the samples after the
-calibration window, 100 ms at a time; `source_fifo_from_calib` hands it the calibration's last
-sources, which come right before them.
+the `muniverse` preset, tuned on this dataset. `process_data` applies the calibration as it is up
+to `adapt_start`, the end of its window, then adapts the rest, 100 ms at a time.
 
 ```python
 --8<-- "workflow.py:adapt"
 ```
 
 ```text
-torch.Size([174080, 13])
-16.39 ± 4.25 (15.97) ms per 100 ms batch
+torch.Size([184320, 13])
+13.89 ± 0.53 (13.84) ms per 100 ms batch
 ```
 
 ## 6. Or in one call
 
 `AdaptDecomp.calibrate_and_process` runs steps 2 to 5 at once: it calibrates on the window,
-keeps the units `CBSSConfig.selection` selects, and adapts from the end of the window. Its
-output covers the whole recording: CBSS's own output over the calibration window, then the
-adapted samples.
+keeps the units `CBSSConfig.selection` selects, and adapts from the end of the window.
 
 ```python
 --8<-- "workflow.py:one-call"
@@ -103,7 +100,7 @@ From the shell, the [command line](../how-to/use-the-command-line.md) does the s
 
 ```sh
 adapt-decomp calibrate_and_process data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
-  --calib_stop 10240 --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
+  --calib_end 10240 --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
   --calib_config data/fdsi_example/outputs/docs-example/calibration_config.yaml \
   --preset muniverse --out_dir data/fdsi_example/outputs/cli
 ```

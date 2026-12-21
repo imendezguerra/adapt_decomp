@@ -188,13 +188,10 @@ def applied_config(cfg: Dict[str, Any], branch: str) -> AdaptConfig:
     """The AdaptConfig applied to every recording: the fixed baseline or a search's winner,
     from the search's outputs or else the published results (to apply it without searching)."""
     if branch == FIXED:
-        config = _adapt_config(cfg["fixed_config"], {"device": "cpu"})
-    elif (search_dir(cfg, branch) / "best_config.yaml").exists():
-        config = AdaptConfig.from_yaml(search_dir(cfg, branch) / "best_config.yaml")
-    else:
-        config = AdaptConfig.from_yaml(cfg["results"] / "configs" / f"{branch}.yaml")
-    config.source_fifo_from_calib = True  # adapt from the end of the calibration window
-    return config
+        return _adapt_config(cfg["fixed_config"], {"device": "cpu"})
+    if (search_dir(cfg, branch) / "best_config.yaml").exists():
+        return AdaptConfig.from_yaml(search_dir(cfg, branch) / "best_config.yaml")
+    return AdaptConfig.from_yaml(cfg["results"] / "configs" / f"{branch}.yaml")
 
 
 def config_label(cfg: Dict[str, Any], branch: str) -> str:
@@ -312,7 +309,7 @@ def search_one(cfg: Dict[str, Any], name: str) -> None:
     settings = search_settings(cfg, name)
     data_root, n_cal = _path(cfg["data_root"]), cal_end(cfg)
 
-    # The pool: each recording's calibration, its EMG and matched ground truth after the window
+    # The pool: each recording's calibration, EMG and matched ground truth, adapted after the window
     pool = {}
     for rec in pool_recordings(cfg):
         calibration = _calibration(cfg, rec)
@@ -321,10 +318,11 @@ def search_one(cfg: Dict[str, Any], name: str) -> None:
         emg = fdsi.load_raw_emg(data_root, rec)
         gt = fdsi.load_gt_matched(data_root, rec, calibration.gt_matched_indices, len(emg))
         pool[rec.cond] = PooledDatasetMemory(
-            emg=torch.from_numpy(emg[n_cal:].copy()),
+            emg=torch.from_numpy(emg),
             calibration=calibration,
             calib_config=calib_config(cfg),
-            gt_paired_bin=gt[n_cal:],
+            gt_paired_bin=gt,
+            adapt_start=n_cal,
         )
 
     # Search: n_cores only sets the speed (None: every core available)
@@ -378,10 +376,9 @@ def apply_one(cfg: Dict[str, Any], branch: str, rec: Recording) -> None:
             calib_config=calib_config(cfg),
             adapt_config=applied_config(cfg, branch),
         )
-        outputs = adapter.process_data(emg[n_cal:])
+        # The whole recording: the calibration applied over its window, then adapted
+        outputs = adapter.process_data(emg, adapt_start=n_cal)
 
-    # The whole recording: the calibration's own spikes and sources over its window, then these
-    outputs.prepend_calibration(calibration)
     _atomic(result_path(cfg, branch, rec), outputs.save)
 
     score_one(cfg, branch, rec)

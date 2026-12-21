@@ -755,34 +755,99 @@ def test_sv_epochs_iterate_until_converged(make_decomposition, make_adapter, mon
 
 
 # ---------------------------------------------------------------------------
-# Source FIFO seeding
+# FIFOs: from the calibration, or from the samples before adapt_start
 # ---------------------------------------------------------------------------
 
 
-def test_seed_source_fifo_keeps_the_last_batches_of_sources(make_decomposition):
-    """seed_source_fifo keeps the last source_fifo_batches batches of sources."""
-    torch.manual_seed(1)
-    decomp, cfg = make_decomposition(M=2, ext_fact=2, raw_chs=3)
-    sources = torch.randn(5 * cfg.batch_size, 2)
-
-    decomp.seed_source_fifo(sources)
-
-    assert_close(decomp.source_fifo, sources[-cfg.source_fifo_batches * cfg.batch_size :])
-
-
-def test_source_fifo_from_calib_seeds_the_calibration_tail():
-    """source_fifo_from_calib seeds the source FIFO with the calibration's last
-    source_fifo_batches batches of sources; by default it starts empty."""
+def test_fresh_model_fifos_hold_the_calibration_tail():
+    """A fresh model's source FIFO holds the calibration's last source_fifo_batches
+    batches of sources, as its whitening FIFO holds its last samples."""
     from adapt_decomp.adaptation import AdaptDecomp
 
     kwargs, _ = _make_construction_kwargs()
-    assert AdaptDecomp(**kwargs).state.source_fifo is None
+    state = AdaptDecomp(**kwargs).state
+    n = kwargs["adapt_config"].source_fifo_batches * kwargs["adapt_config"].batch_size
 
-    cfg = copy(kwargs["adapt_config"])
-    cfg.source_fifo_from_calib = True
-    adapter = AdaptDecomp(**{**kwargs, "adapt_config": cfg})
-    n = cfg.source_fifo_batches * cfg.batch_size
-    assert_close(adapter.state.source_fifo, kwargs["sources_calib"][-n:])
+    assert_close(state.source_fifo, kwargs["sources_calib"][-n:])
+    assert state.fifo_cov.shape == (state.fifo_samples, state.n)
+
+
+def test_seed_fifos_refills_both_fifos_from_the_samples_before_the_start():
+    """seed_fifos fills the whitening FIFO with the last fifo_samples extended
+    samples and the source FIFO with the last batches of sources; seeded with
+    the calibration itself, it matches a fresh model's FIFOs up to centring."""
+    from adapt_decomp.adaptation import AdaptDecomp
+
+    kwargs, _ = _make_construction_kwargs()
+    cfg = kwargs["adapt_config"]
+    state = AdaptDecomp(**kwargs).state
+    fifo_calib, source_fifo_calib = state.fifo_cov.clone(), state.source_fifo.clone()
+
+    # Seeded with the calibration: the same FIFOs
+    state.seed_fifos(kwargs["emg_calib"], kwargs["sources_calib"])
+    assert_close(state.source_fifo, source_fifo_calib)
+    assert_close(
+        state.fifo_cov - state.fifo_cov.mean(0),
+        fifo_calib - fifo_calib.mean(0),
+        atol=1e-5,
+        rtol=1e-5,
+    )
+
+    # Seeded with other samples: their tail
+    emg, sources = torch.randn(100, 3), torch.randn(100, 2)
+    state.seed_fifos(emg, sources)
+    assert state.fifo_cov.shape == (state.fifo_samples, state.n)
+    assert_close(state.source_fifo, sources[-cfg.source_fifo_batches * cfg.batch_size :])
+
+    with pytest.raises(ValueError, match="needs"):
+        state.seed_fifos(emg[: state.seed_samples - 1], sources[: state.seed_samples - 1])
+
+
+def test_process_data_from_adapt_start_seeds_from_the_calibration_applied_before_it(
+    make_optimize_kwargs,
+):
+    """process_data(emg, adapt_start=s) fills [0, s) with the calibration applied
+    over emg[:s], seeds both FIFOs from that output's tail, adapts emg[s:] and
+    stops at adapt_end; the run record holds the window."""
+    import numpy as np
+
+    from adapt_decomp.adaptation import AdaptDecomp
+    from adapt_decomp.decomposition import Decomposition
+
+    kwargs, _ = make_optimize_kwargs()
+    calibration, cfg = kwargs["calibration"], kwargs["base_config"]
+    emg = kwargs["emg"].numpy()
+    s, end = 100, 500
+
+    def model():
+        return AdaptDecomp.from_calibration(calibration, kwargs["calib_config"], copy(cfg))
+
+    out = model().process_data(emg, preprocess=False, adapt_start=s, adapt_end=end)
+
+    config = copy(kwargs["calib_config"])
+    config.preprocess_emg = False
+    head = Decomposition.from_config(config).apply(emg[:s], calibration)
+    manual = model()
+    manual.state.seed_fifos(torch.as_tensor(head.emg), torch.as_tensor(head.sources))
+    tail = manual.process_data(emg[s:end], preprocess=False)
+
+    assert out.sources.shape[0] == end
+    assert_close(out.sources[:s], torch.as_tensor(head.sources))
+    assert_close(out.sources[s:], tail.sources)
+    assert out.total_time_ms.shape == tail.total_time_ms.shape
+    assert out.run["input"]["adapt_start"] == s and out.run["input"]["adapt_end"] == end
+
+    # From the first sample: the FIFOs stay the calibration's
+    assert_close(
+        model().process_data(emg, preprocess=False).sources,
+        model().process_data(emg, preprocess=False, adapt_start=0).sources,
+    )
+
+    with pytest.raises(ValueError, match="select no samples"):
+        model().process_data(emg, preprocess=False, adapt_start=end, adapt_end=end)
+    with pytest.raises(ValueError, match="needs"):
+        model().process_data(emg, preprocess=False, adapt_start=5)
+    assert np.isfinite(out.sources.numpy()).all()
 
 
 # ---------------------------------------------------------------------------
@@ -790,15 +855,10 @@ def test_source_fifo_from_calib_seeds_the_calibration_tail():
 # ---------------------------------------------------------------------------
 
 
-def test_calibrate_and_process_adapts_from_the_calibration_end_by_default(
-    make_optimize_kwargs, monkeypatch
-):
-    """calibrate_and_process adapts emg[b:] from the end of the calibration
-    window [a, b), the source FIFO seeded from its tail, and fills [0, b) with
-    CBSS's output: the calibration's own when a is 0, else CBSS.apply over
-    emg[:b]. Per-batch arrays cover the adapted samples only.
-    adapt_from="emg_start" adapts over the entire recording, as process_data
-    does."""
+def test_calibrate_and_process_adapts_from_adapt_start(make_optimize_kwargs, monkeypatch):
+    """calibrate_and_process adapts from adapt_start, before, inside or after the
+    calibration window, with the calibration applied over [0, adapt_start);
+    "calib_end" is the window's end b, and 0 adapts the whole recording."""
     from types import SimpleNamespace
 
     import numpy as np
@@ -821,14 +881,20 @@ def test_calibrate_and_process_adapts_from_the_calibration_end_by_default(
         def apply(self, emg, result, timestamps=None):
             applied.append(len(emg))
             return SimpleNamespace(
+                emg=np.asarray(emg, dtype=np.float32),
                 sources=np.full((len(emg), n_units), 7.0, dtype=np.float32),
                 spikes=np.zeros((len(emg), n_units), dtype=np.int32),
             )
 
     monkeypatch.setattr(core.Decomposition, "from_config", staticmethod(FakeCBSS))
     rng = np.random.default_rng(5)
+    a = 200
+    b = a + n_cal
+    emg = np.concatenate(
+        [rng.standard_normal((a, 3)), calibration.emg, rng.standard_normal((300, 3))]
+    ).astype(np.float32)
 
-    def run(emg, calib_indices, **extra):
+    def run(calib_indices, **extra):
         out, _ = AdaptDecomp.calibrate_and_process(
             emg,
             timestamps=np.arange(len(emg)) / cfg.fs,
@@ -840,39 +906,35 @@ def test_calibrate_and_process_adapts_from_the_calibration_end_by_default(
         )
         return out
 
-    def adapted_from(emg, b):
+    def adapted_from(s):
         model = AdaptDecomp.from_calibration(calibration, kwargs["calib_config"], copy(cfg))
-        model.state.seed_source_fifo(model.state.sources_calib)
-        return model.process_data(emg[b:], preprocess=False)
+        model.state.seed_fifos(torch.as_tensor(emg[:s]), torch.full((s, n_units), 7.0))
+        return model.process_data(emg[s:], preprocess=False)
 
-    # Calibration window at the first sample: the calibration's own output over it
-    emg = np.concatenate([calibration.emg, rng.standard_normal((300, 3))])
-    out = run(emg, slice(0, n_cal))
-    tail = adapted_from(emg, n_cal)
-    assert not applied
-    assert out.sources.shape == (len(emg), n_units)
-    assert_close(out.sources[:n_cal], torch.as_tensor(calibration.sources))
-    assert_close(out.spikes[:n_cal], torch.as_tensor(calibration.spikes, dtype=out.spikes.dtype))
-    assert_close(out.sources[n_cal:], tail.sources)
-    assert out.total_time_ms.shape == tail.total_time_ms.shape
+    # The calibration's end, before, inside and after the window
+    for s in (b, a // 2, a + n_cal // 2, b + 100):
+        applied.clear()
+        out = run(slice(a, b), adapt_start=s)
+        assert applied == [s]
+        assert out.sources.shape == (len(emg), n_units)
+        assert torch.all(out.sources[:s] == 7.0)
+        assert_close(out.sources[s:], adapted_from(s).sources)
 
-    # Calibration window after the first sample: CBSS.apply over [0, b)
-    a = 200
-    b = a + n_cal
-    emg = np.concatenate(
-        [rng.standard_normal((a, 3)), calibration.emg, rng.standard_normal((300, 3))]
-    )
-    out = run(emg, slice(a, b))
-    assert applied == [b]
-    assert torch.all(out.sources[:b] == 7.0)
-    assert_close(out.sources[b:], adapted_from(emg, b).sources)
+    # "calib_end", the default, is the window's end
+    assert_close(run(slice(a, b)).sources, run(slice(a, b), adapt_start=b).sources)
 
     # From the first sample: process_data over the entire recording
-    out_start = run(emg, slice(a, b), adapt_from="emg_start")
     model = AdaptDecomp.from_calibration(calibration, kwargs["calib_config"], copy(cfg))
-    assert_close(out_start.sources, model.process_data(emg, preprocess=False).sources)
+    assert_close(
+        run(slice(a, b), adapt_start=0).sources, model.process_data(emg, preprocess=False).sources
+    )
+
+    # adapt_end cuts the result
+    assert run(slice(a, b), adapt_end=b + 100).sources.shape[0] == b + 100
 
     with pytest.raises(ValueError, match="contiguous"):
-        run(emg, np.r_[a : b - 1, b + 5])
-    with pytest.raises(ValueError, match="adapt_from"):
-        run(emg, slice(a, b), adapt_from="calib-end")
+        run(np.r_[a : b - 1, b + 5])
+    with pytest.raises(ValueError, match="adapt_start"):
+        run(slice(a, b), adapt_start="calib-end")
+    with pytest.raises(ValueError, match="select no samples"):
+        run(slice(a, b), adapt_start=len(emg))

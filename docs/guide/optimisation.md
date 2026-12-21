@@ -73,7 +73,7 @@ pool = load_pooled_calib_memory(
                 "path_emg": "data/.../recording-1_emg.npz",
                 "path_calib": "outputs/recording-1_calib.h5",  # DecompositionResult.save()
                 "path_gt": "data/.../recording-1_spikes.npz",  # optional
-                "start": 10240,  # optional: adapt and score from this sample, e.g. the calibration's end
+                "adapt_start": 10240,  # optional: adapt and score from this sample
             },
             # one entry per recording
         ],
@@ -81,12 +81,14 @@ pool = load_pooled_calib_memory(
 )
 ```
 
-`start` and `stop` select the samples every trial adapts and scores, EMG and ground truth alike
-(the ground truth is matched to the calibration first, over the calibration window, which must
-start at the recording's first sample, and only the matched units are kept; see
-[unit selection](#unit-selection)). When `start` is the calibration's end, set
-`source_fifo_from_calib=True` on the base config, as for
-[adapting from the calibration end](../how-to/adapt-from-calibration-end.md).
+Three optional fields, in samples of the recording, say where each recording is calibrated and
+adapted. They are the same in every trial:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `adapt_start` | 0 | First sample adapted and scored, usually the calibration's end; see [where to start adapting](adaptation.md#where-to-start-adapting) |
+| `adapt_end` | The end | One past the last |
+| `calib_start` | 0 | Where the calibration window starts. The ground truth is matched to the units over that window, and only the matched units are kept (see [unit selection](#unit-selection)) |
 
 A single recording is a one-entry pool. A pool too large for memory can use
 `load_pooled_calib_disk` instead, with the same list: each recording is then loaded for each

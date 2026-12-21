@@ -58,13 +58,12 @@ from adapt_decomp.adaptation import AdaptConfig
 calibration = DecompositionResult.load(OUT / "calibration.h5")
 adapt_config = AdaptConfig.from_preset("muniverse")  # tuned on the FDSI benchmark
 adapt_config.device = "cpu"
-adapt_config.source_fifo_from_calib = True  # the EMG below starts where calibration ends
 
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
-# Adapt from the end of the calibration window
-adapted = adapter.process_data(emg[CAL_END:])
+# Apply the calibration up to the end of its window, then adapt
+adapted = adapter.process_data(emg, adapt_start=CAL_END)
 time_ms = adapted.total_time_ms
-print(adapted.spikes.shape)
+print(adapted.spikes.shape)  # the whole recording
 print(f"{time_ms.mean():.2f} ± {time_ms.std():.2f} ({time_ms.median():.2f}) ms per 100 ms batch")
 # --8<-- [end:adapt]
 
@@ -86,46 +85,44 @@ adapted_full, calibration_full = AdaptDecomp.calibrate_and_process(
     calib_config=one_call_cbss_config,
     adapt_config=AdaptConfig.from_preset("muniverse"),
 )
-print(adapted_full.spikes.shape)  # the whole recording: CBSS's output, then the adapted one
+print(adapted_full.spikes.shape)  # the whole recording, as above
 # --8<-- [end:one-call]
-
-# --8<-- [start:prepend]
-# The whole recording: CBSS's own output over the calibration window, then the adapted samples
-spikes_full = np.concatenate([calibration.spikes, adapted.spikes.numpy()])
-sources_full = np.concatenate([calibration.sources, adapted.sources.numpy()])
-# --8<-- [end:prepend]
 
 # --8<-- [start:baseline]
 # The same calibration without adaptation: every adapt_* flag off
 fixed_config = AdaptConfig.from_preset("fixed")
 fixed_config.device = "cpu"
-fixed_config.source_fifo_from_calib = True
 fixed = AdaptDecomp.from_calibration(
     calibration=calibration, adapt_config=fixed_config
-).process_data(emg[CAL_END:])
+).process_data(emg, adapt_start=CAL_END)
 # --8<-- [end:baseline]
 
 # --8<-- [start:evaluate]
 from adapt_decomp.spikes import compare_paired_spikes, get_sil
 
-# Ground truth of the adapted samples, one column per unit, in unit order
-gt_paired = gt_spikes[CAL_END:, calibration.gt_matched_indices]
+# Ground truth, one column per unit, in unit order; score only the adapted samples
+gt_paired = gt_spikes[:, calibration.gt_matched_indices]
+after = slice(CAL_END, None)
 for name, result in (("no adaptation", fixed), ("adapted", adapted)):
-    roa = compare_paired_spikes(gt_paired, result.spikes.numpy(), fs=FS, tol_spike_ms=2).roa
+    roa = compare_paired_spikes(
+        gt_paired[after], result.spikes.numpy()[after], fs=FS, tol_spike_ms=2
+    ).roa
     roa = 100 * roa  # in %
     print(f"{name}: RoA {roa.mean():.2f} ± {np.std(roa, ddof=1):.2f} ({np.median(roa):.2f}) %")
 # --8<-- [end:evaluate]
 
 # --8<-- [start:evaluate-window]
 # Any window, e.g. the ramp of this triangular contraction (10 s to 80 s of the recording)
-ramp = slice(10 * FS - CAL_END, 80 * FS - CAL_END)  # in samples of emg[CAL_END:]
+ramp = slice(10 * FS, 80 * FS)
 roa_ramp = compare_paired_spikes(
     gt_paired[ramp], adapted.spikes.numpy()[ramp], fs=FS, tol_spike_ms=2
 ).roa
 # --8<-- [end:evaluate-window]
 
 # --8<-- [start:metrics]
-agreement = compare_paired_spikes(gt_paired, adapted.spikes.numpy(), fs=FS, tol_spike_ms=2)
+agreement = compare_paired_spikes(
+    gt_paired[after], adapted.spikes.numpy()[after], fs=FS, tol_spike_ms=2
+)
 print(
     f"RoA {100 * agreement.roa.mean():.1f} %, F1 {100 * agreement.f1.mean():.1f} %, "
     f"precision {100 * agreement.precision.mean():.1f} %, "
@@ -135,8 +132,8 @@ print(
 
 # --8<-- [start:sil]
 sil = get_sil(
-    adapted.sources,
-    adapted.spikes,
+    adapted.sources[after],
+    adapted.spikes[after],
     adapt_config.spike_min_dist,
     peak_power=adapt_config.spike_det_exp,
 ).numpy()
@@ -151,7 +148,7 @@ from adapt_decomp.utils.plots import plot_sources
 units = slice(0, 4)  # the first four units
 axs = plot_sources(
     sources={"adapted": adapted.sources.numpy()[:, units]},  # more entries are overlaid
-    timestamps=np.arange(CAL_END, emg.shape[0]) / FS,  # the samples of emg[CAL_END:]
+    timestamps=np.arange(emg.shape[0]) / FS,
     spikes={"adapted": adapted.spikes.numpy()[:, units]},  # marked on the sources
     time_range=(45, 50),  # seconds
 )
@@ -167,7 +164,7 @@ ax = plot_spikes(
         "no adaptation": fixed.spikes.numpy()[:, units],
         "adapted": adapted.spikes.numpy()[:, units],
     },
-    timestamps=np.arange(CAL_END, emg.shape[0]) / FS,
+    timestamps=np.arange(emg.shape[0]) / FS,
     time_range=(45, 50),  # seconds
 )
 plt.savefig(OUT / "spikes.png", dpi=100, bbox_inches="tight")
@@ -176,7 +173,9 @@ plt.savefig(OUT / "spikes.png", dpi=100, bbox_inches="tight")
 # --8<-- [start:online]
 # The same model, preprocessing each raw batch itself as it would online
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
-streamed = adapter.process_data(emg[CAL_END : 15 * FS], processing_mode="online")
+streamed = adapter.process_data(
+    emg, processing_mode="online", adapt_start=CAL_END, adapt_end=15 * FS
+)
 # --8<-- [end:online]
 
 # --8<-- [start:online-loop]

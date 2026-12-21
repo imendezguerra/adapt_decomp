@@ -22,4 +22,5 @@ python docs/snippets/tune.py
 | [Plot results](plot-results.md) | look at sources, spikes and searches |
 | [Process online](process-online.md) | process raw batches as they would arrive in real time |
 | [Use the command line](use-the-command-line.md) | calibrate, adapt or tune from the shell with `adapt-decomp`, optionally logged to wandb |
+| [Run in a container](run-in-a-container.md) | use the command line with the same versions on every machine, without installing Python |
 | [Run on a cluster](run-on-a-cluster.md) | run many recordings or searches on PBS or SLURM, reproducibly |

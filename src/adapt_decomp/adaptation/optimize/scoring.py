@@ -204,12 +204,13 @@ def _run_one_dataset(
     trial_config: AdaptConfig,
     compute_roa: bool,
     roa_kwargs: Optional[dict],
+    adapt_start: int = 0,
 ) -> Tuple[AdaptationResult, Dict[str, Any]]:
     """Run one trial's AdaptDecomp for a single dataset and score it.
 
     Args:
-        emg (Union[torch.Tensor, np.ndarray]): Online EMG to decompose, with
-            shape (samples, channels).
+        emg (Union[torch.Tensor, np.ndarray]): The recording up to the last
+            adapted sample, with shape (samples, channels).
         calibration (DecompositionResult): This dataset's calibration result.
         calib_config (DecompositionConfig): The DecompositionConfig that produced calibration.
         preprocess (bool): Whether to preprocess emg before extension.
@@ -221,6 +222,8 @@ def _run_one_dataset(
             include it in the returned losses.
         roa_kwargs (Optional[dict]): Extra keyword arguments forwarded to
             compare_paired_spikes() when compute_roa is True.
+        adapt_start (int, optional): First adapted and scored sample; see
+            AdaptDecomp.process_data(). Defaults to 0.
 
     Returns:
         Tuple[AdaptationResult, Dict[str, Any]]: outputs, this dataset's
@@ -233,12 +236,13 @@ def _run_one_dataset(
         calib_config=calib_config,
         adapt_config=trial_config,
     )
-    outputs = adapter.process_data(emg, preprocess=preprocess)
+    outputs = adapter.process_data(emg, preprocess=preprocess, adapt_start=adapt_start)
     losses: Dict[str, Any] = _base_losses(outputs)
 
     if compute_roa:
-        pred_spikes = outputs.spikes.numpy()
-        roa_vals = compare_paired_spikes(gt_paired_bin, pred_spikes, **roa_kwargs).roa
+        # Score the adapted samples only
+        pred_spikes = outputs.spikes[adapt_start:].numpy()
+        roa_vals = compare_paired_spikes(gt_paired_bin[adapt_start:], pred_spikes, **roa_kwargs).roa
         outputs.roa = np.asarray(roa_vals, dtype=np.float32)  # travels with outputs.save()
         roa_mean = float(np.nanmean(roa_vals)) * 100
         losses["roa_mean"] = roa_mean
@@ -288,6 +292,7 @@ def score_dataset(
         build_trial_config(run_config, overrides),
         compute_roa,
         roa_kwargs,
+        dataset.adapt_start,
     )
     if stage_path is not None:
         outputs.save(stage_path)

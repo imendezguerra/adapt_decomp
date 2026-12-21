@@ -1,8 +1,8 @@
 # Containers
 
 Maintainer notes on the `adapt_decomp` container image: what it is, how to build, run and test it,
-and how it is released. Commands are for macOS and Linux, from the repository root;
-[Run it](#run-it) also covers Windows.
+and how it is released. Commands are for macOS and Linux, from the repository root. Users
+have their own page, [`docs/how-to/run-in-a-container.md`](../docs/how-to/run-in-a-container.md).
 
 - [The basics](#the-basics)
 - [What is in the image](#what-is-in-the-image)
@@ -58,50 +58,19 @@ This builds for your own machine's architecture. The release builds both.
 
 ## Run it
 
-Everything after the image name goes to the `adapt-decomp` command. The container only sees the
-folders you mount with `-v host-folder:container-folder` (`:ro` is read-only), so the paths you pass
-are **container** paths.
-
-This calibrates on the first 5 s of the example recording and adapts the rest.
-
-macOS:
+The user guide's
+[Run in a container](https://imendezguerra.github.io/adapt_decomp/how-to/run-in-a-container/) explains
+the options, Windows and Apptainer. To run the example on your own build, with the data already in
+`data/`:
 
 ```sh
-docker run --rm \
-  -v "$PWD/data/fdsi_example/data:/data:ro" \
-  -v "$PWD/data/fdsi_example/outputs:/outputs" \
-  adapt-decomp:dev calibrate_and_process \
-  /data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
-  --gt /data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
-  --calib_stop 10240 --preset muniverse --out_dir /outputs/docker
+docker run --rm -v "${PWD}/data:/work/data" adapt-decomp:dev calibrate_and_process \
+  data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
+  --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
+  --calib_end 10240 --preset muniverse --out_dir data/fdsi_example/outputs/container
 ```
 
-Linux: create the outputs folder first (`mkdir -p data/fdsi_example/outputs`), then run the same
-command with `--user "$(id -u):$(id -g)"` after `--rm`. It runs as you, so it can write to your
-folder and you own the files.
-
-Windows (PowerShell):
-
-```powershell
-docker run --rm `
-  -v "${PWD}\data\fdsi_example\data:/data:ro" `
-  -v "${PWD}\data\fdsi_example\outputs:/outputs" `
-  adapt-decomp:dev calibrate_and_process `
-  /data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz `
-  --gt /data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz `
-  --calib_stop 10240 --preset muniverse --out_dir /outputs/docker
-```
-
-To use your own configs, mount their folder (`-v "$PWD/configs:/configs:ro"`) and pass
-`--calib_config /configs/cbss.yaml`.
-
-HPC clusters use Apptainer instead of Docker, with the published image:
-
-```sh
-apptainer pull adapt-decomp_2.0.0.sif docker://ghcr.io/imendezguerra/adapt-decomp:2.0.0
-apptainer exec --bind data:/data:ro,outputs:/outputs adapt-decomp_2.0.0.sif \
-  adapt-decomp calibrate_and_process /data/rec_emg.npz ...
-```
+Linux: add `--user "$(id -u):$(id -g)"` after `--rm`.
 
 ### Threads
 
@@ -170,7 +139,7 @@ The steps, the one-off setup and what to do when a job fails are in [`RELEASING.
 
 | Symptom | Fix |
 |---|---|
-| A file "does not exist", but it does | Pass the container path (`/data/...`), and check the host path in `-v`: Docker creates a missing folder, empty, instead of failing. `\` only works on Windows |
+| A file "does not exist", but it does | The container only sees the folder in `-v`: put the file in `data/` and run from the folder that contains it. Docker creates a missing `data/`, empty, instead of failing. `\` only works on Windows |
 | `Permission denied` writing outputs (Linux) | Add `--user "$(id -u):$(id -g)"` |
 | Much slower than the native install | More threads than cores: lower them ([Threads](#threads)) |
 | Exit code 137 | Out of memory: raise it in Docker Desktop's settings |
@@ -184,6 +153,5 @@ an image and `docker builder prune` to clear the unused cache.
 ## To do
 
 1. Rehearse the release: `publish.yml`'s image jobs haven't run on GitHub yet.
-2. Write the user page, `docs/how-to/run-in-a-container.md`, and link it from the README.
-3. Optional: build the image on pull requests that change it, and compare the two environment files
+2. Optional: build the image on pull requests that change it, and compare the two environment files
    in `ci/check_deps_sync.py`.

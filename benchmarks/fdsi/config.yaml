@@ -33,7 +33,7 @@ pool:                      # The recordings every search runs on
 
 search:                    # Shared by every search: optimize_adapt_decomp's arguments
   base_config: src/adapt_decomp/adaptation/presets/neuromotion.yaml
-  overrides: {lr_mode: fixed, source_fifo_from_calib: true, device: cpu}
+  overrides: {lr_mode: fixed, device: cpu}
   param_space: null        # DEFAULT_PARAM_SPACE: wh_learning_rate, sv_learning_rate (log), centroid_momentum (0.1-0.9, step 0.1)
   initial_params:          # Run first: a config file (its searched values) or {param: value}
     - src/adapt_decomp/adaptation/presets/neuromotion.yaml

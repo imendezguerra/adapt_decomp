@@ -26,19 +26,9 @@ The package covers the three steps of the pipeline:
   the recording, updating the whitening, the separation vectors and the spike detection in every
   batch.
 - **Hyperparameter optimisation** (`adapt_decomp.adaptation.optimize`): an Optuna search
-  chooses the adaptation's learning rates for your data, with or without ground truth.
+  chooses the adaptation's learning rates and momentum for your data, with or without ground
+  truth.
 <!-- --8<-- [end:overview] -->
-
-## Table of Contents
-- [Installation](#installation)
-- [Quick start](#quick-start)
-- [Documentation](#documentation)
-- [Data](#data)
-- [FDSI benchmark](#fdsi-benchmark)
-- [Contributing](#contributing)
-- [License](#license)
-- [Citation](#citation)
-- [Contact](#contact)
 
 ## Installation
 <!-- --8<-- [start:install] -->
@@ -56,9 +46,18 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install adapt-decomp
 ```
 
-To reproduce published results exactly, use the conda environment from a clone of the
-repository instead. It pins every dependency to the versions the results were produced with,
-and installs the CPU build of PyTorch:
+To get the same versions on every machine, or to use the command line without installing Python,
+run the container image (CPU and CBSS only):
+
+```sh
+docker run --rm ghcr.io/imendezguerra/adapt-decomp:2.0.0 --help
+```
+
+See [Run in a container](https://imendezguerra.github.io/adapt_decomp/how-to/run-in-a-container/)
+for how to use it on your data.
+
+To run the notebooks or the benchmark, clone the repository and use its conda environment, which
+pins the versions the results were produced with:
 
 ```sh
 git clone https://github.com/imendezguerra/adapt_decomp.git
@@ -70,57 +69,56 @@ conda activate adapt_decomp
 
 ## Quick start
 
-The [quickstart](https://imendezguerra.github.io/adapt_decomp/getting-started/quickstart/)
-calibrates, adapts and scores a synthetic recording in a few minutes on a CPU. Download it
-first (70 MB):
+Download the example recording (70 MB), then calibrate on its first 5 s and adapt the rest:
 
 ```sh
 adapt-decomp data get fdsi_example-data
 ```
 
+```python
+from adapt_decomp import CBSS, AdaptDecomp, CBSSConfig
+from adapt_decomp.adaptation import AdaptConfig
+from adapt_decomp.utils import load_emg
+
+emg = load_emg(  # (samples, channels)
+    "data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz"
+)
+calib_end = 5 * 2048  # calibrate on the first 5 s, at 2048 Hz
+
+calibration = CBSS(CBSSConfig(fs=2048)).decompose(emg[:calib_end])
+adapter = AdaptDecomp.from_calibration(calibration, adapt_config=AdaptConfig.from_preset("muniverse"))
+result = adapter.process_data(emg, adapt_start=calib_end)
+
+print(result.spikes.shape)  # (samples, motor units), as result.sources
+```
+
+The [quickstart](https://imendezguerra.github.io/adapt_decomp/getting-started/quickstart/)
+also keeps the reliable units, compares with no adaptation and scores the result. The same steps
+run [from the command line](https://imendezguerra.github.io/adapt_decomp/how-to/use-the-command-line/).
+
 ## Documentation
 
-The documentation, **<https://imendezguerra.github.io/adapt_decomp/>**, has the quickstart, the
-API concepts (calibration, adaptation and hyperparameter optimisation, with their parameters), a
-user guide of recipes, including the `adapt-decomp` command line, an example on the paper's
-simulated contraction, the FDSI benchmark and the API reference.
+**<https://imendezguerra.github.io/adapt_decomp/>**
 
-## Data
+| To | See |
+|---|---|
+| Run the whole pipeline on one recording | [Quickstart](https://imendezguerra.github.io/adapt_decomp/getting-started/quickstart/) |
+| Do one task, in Python or from the shell | [User guide](https://imendezguerra.github.io/adapt_decomp/how-to/) |
+| Understand the method and its parameters | [API concepts](https://imendezguerra.github.io/adapt_decomp/guide/overview/) |
+| Follow the paper's simulated contraction | [Paper example](https://imendezguerra.github.io/adapt_decomp/notebooks/original_tutorial/adaptive_emg_decomp_dyn_example/) |
+| See how well it works on 100 simulated recordings, or rerun it | [FDSI benchmark](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/) |
+| Download the datasets | [Get the data](https://imendezguerra.github.io/adapt_decomp/getting-started/installation/#get-the-data) |
+| Look up a class or function | [API reference](https://imendezguerra.github.io/adapt_decomp/reference/) |
 
-The example, paper example and benchmark datasets are published on Zenodo. `adapt-decomp data list`
-shows them, and `adapt-decomp data get <archive>` downloads one into `data/`. See
-[Get the data](https://imendezguerra.github.io/adapt_decomp/getting-started/installation/#get-the-data).
+## Upgrading from 1.0.0
 
-## FDSI benchmark
-
-`adapt_decomp` on 100 simulated HD-EMG recordings with known spike trains. The
-[overview](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/) explains what was tested.
-
-- [See the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/): no
-  download needed.
-- [Download the data](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/data/): the
-  recordings, their decompositions or both.
-- [Reproduce the results](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/reproduce/):
-  rerun everything, or only part of it.
-
-The code and each version's scores are in
-[`benchmarks/fdsi/`](https://github.com/imendezguerra/adapt_decomp/tree/main/benchmarks/fdsi).
-
-## Contributing
-
-Contributions are welcome!
-[CONTRIBUTING.md](https://github.com/imendezguerra/adapt_decomp/blob/main/CONTRIBUTING.md)
-explains how to set up the development environment, run the tests, preview the docs, and what
-the automated checks do.
-
-## License
-
-This project is licensed under the
-[MIT License](https://github.com/imendezguerra/adapt_decomp/blob/main/LICENSE).
+Some names and results changed in 2.0.0: see the [changelog](https://imendezguerra.github.io/adapt_decomp/changelog/).
 
 ## Citation
 <!-- --8<-- [start:citation] -->
-If you use adapt_decomp in your research, please cite the paper:
+If you use adapt_decomp in your research, please cite both the paper and the software.
+
+The paper:
 
 ```bibtex
 @article{MendezGuerra2024,
@@ -138,16 +136,32 @@ If you use adapt_decomp in your research, please cite the paper:
 }
 ```
 
-To cite the version of the software you used, use its Zenodo DOI
-([10.5281/zenodo.22902494](https://doi.org/10.5281/zenodo.22902494)) or the **Cite this
-repository** button on [GitHub](https://github.com/imendezguerra/adapt_decomp), which reads
-[`CITATION.cff`](https://github.com/imendezguerra/adapt_decomp/blob/main/CITATION.cff).
+The software, with the version you used:
+
+```bibtex
+@software{adapt_decomp,
+  author    = {Mendez Guerra, Irene and Barsakcioglu, Deren Y. and Farina, Dario},
+  title     = {adapt_decomp: adaptive EMG decomposition in dynamic conditions based on online
+               learning metrics with tunable hyperparameters},
+  publisher = {Zenodo},
+  version   = {2.0.0},
+  year      = {2026},
+  doi       = {10.5281/zenodo.22902494},
+  url       = {https://doi.org/10.5281/zenodo.22902494}
+}
+```
+
+This DOI covers every version; [Zenodo](https://doi.org/10.5281/zenodo.22902494) also lists one
+for each.
 <!-- --8<-- [end:citation] -->
 
-## Contact
+## Contributing
 
-For any questions or inquiries, please contact:
-```
-Irene Mendez Guerra
-irene.mendez17@imperial.ac.uk
-```
+Contributions are welcome: see
+[CONTRIBUTING.md](https://github.com/imendezguerra/adapt_decomp/blob/main/CONTRIBUTING.md).
+Report bugs and ask questions in the [issues](https://github.com/imendezguerra/adapt_decomp/issues), or
+write to Irene Mendez Guerra (irene.mendez17@imperial.ac.uk).
+
+## License
+
+[MIT](https://github.com/imendezguerra/adapt_decomp/blob/main/LICENSE)

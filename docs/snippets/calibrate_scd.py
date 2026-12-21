@@ -41,9 +41,8 @@ from adapt_decomp.adaptation import AdaptConfig
 calibration = calibration.select_unsupervised(native_roa_th=0.9)  # drop peel-off-dependent units
 adapt_config = AdaptConfig.from_preset("muniverse")
 adapt_config.device = "cpu"
-adapt_config.source_fifo_from_calib = True  # the EMG below starts where calibration ends
 adapted = AdaptDecomp.from_calibration(calibration, adapt_config=adapt_config).process_data(
-    emg[CAL_END:]
+    emg, adapt_start=CAL_END
 )
 print(adapted.spikes.shape)
 # --8<-- [end:adapt]

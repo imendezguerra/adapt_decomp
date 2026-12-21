@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from adapt_decomp.adaptation import AdaptationResult, AdaptConfig
 from adapt_decomp.cbss import CBSSConfig, CBSSResult
-from adapt_decomp.cli import _adapt_config, _calib_config, app
+from adapt_decomp.cli import _adapt_config, _calib_config, _parse_adapt_start, app
 
 runner = CliRunner()
 
@@ -39,7 +39,7 @@ def invoke(*args):
 def test_decompose_then_process_data_from_the_calibration_end(tmp_path, files, synthetic_recording):
     n_cal = synthetic_recording.n_cal
     invoke(
-        "decompose", files["emg"], "--calib_config", files["calib_config"], "--stop", n_cal,
+        "decompose", files["emg"], "--calib_config", files["calib_config"], "--calib_end", n_cal,
         "--gt", files["gt"], "--out_dir", tmp_path / "calib",
     )  # fmt: skip
     calibration = CBSSResult.load(tmp_path / "calib" / "calibration.h5")
@@ -51,15 +51,13 @@ def test_decompose_then_process_data_from_the_calibration_end(tmp_path, files, s
     invoke(
         "process_data", files["emg"],
         "--calibration", tmp_path / "calib" / "calibration.h5",
-        "--preset", "muniverse", "--start", n_cal, "--source_fifo_from_calib",
+        "--preset", "muniverse", "--adapt_start", n_cal, "--adapt_end", n_cal + 1000,
         "--out", tmp_path / "adapted.h5",
     )  # fmt: skip
     adapted = AdaptationResult.load(tmp_path / "adapted.h5")
-    assert adapted.spikes.shape == (
-        synthetic_recording.emg.shape[0] - n_cal,
-        calibration.spikes.shape[1],
-    )
-    assert adapted.config.source_fifo_from_calib
+    # The calibration applied before --adapt_start, then the adapted samples
+    assert adapted.spikes.shape == (n_cal + 1000, calibration.spikes.shape[1])
+    assert adapted.run["input"]["adapt_start"] == n_cal
     assert adapted.calib_config.to_dict() == calibration.config.to_dict()
     assert calibration.run["kind"] == "calibration" and adapted.run["kind"] == "adaptation"
     assert calibration.run["input"]["file"] == adapted.run["input"]["file"] == "emg.npz"
@@ -71,7 +69,7 @@ def test_calibrate_and_process_covers_the_recording_and_saves_no_ground_truth(
 ):
     invoke(
         "calibrate_and_process", files["emg"], "--calib_config", files["calib_config"],
-        "--calib_stop", synthetic_recording.n_cal, "--gt", files["gt"], "--preset", "muniverse",
+        "--calib_end", synthetic_recording.n_cal, "--gt", files["gt"], "--preset", "muniverse",
         "--out_dir", tmp_path / "out",
     )  # fmt: skip
     adapted = AdaptationResult.load(tmp_path / "out" / "adapted.h5")
@@ -84,12 +82,22 @@ def test_calibrate_and_process_covers_the_recording_and_saves_no_ground_truth(
     assert calibration.run["input"]["file"] == adapted.run["input"]["file"] == "emg.npz"
 
 
+@pytest.mark.parametrize("adapt_start, expected", [("calib_end", "calib_end"), ("150", 150)])
+def test_adapt_start_takes_calib_end_or_a_sample(adapt_start, expected):
+    assert _parse_adapt_start(adapt_start) == expected
+
+
+def test_adapt_start_rejects_anything_else():
+    with pytest.raises(typer.BadParameter, match="calib_end or a sample index"):
+        _parse_adapt_start("emg_start")
+
+
 def test_preset_and_adapt_config_cannot_both_be_given(tmp_path, files):
     AdaptConfig().to_yaml(tmp_path / "adapt_config.yaml")
     result = runner.invoke(
         app,
         [
-            "calibrate_and_process", str(files["emg"]), "--calib_stop", "100",
+            "calibrate_and_process", str(files["emg"]), "--calib_end", "100",
             "--preset", "fixed", "--adapt_config", str(tmp_path / "adapt_config.yaml"),
             "--out_dir", str(tmp_path / "out"),
         ],
@@ -123,7 +131,7 @@ def pool_config(tmp_path, files, synthetic_recording):
     """A one-recording pool YAML, calibrated by decompose, adapted from the calibration end."""
     n_cal = synthetic_recording.n_cal
     invoke(
-        "decompose", files["emg"], "--calib_config", files["calib_config"], "--stop", n_cal,
+        "decompose", files["emg"], "--calib_config", files["calib_config"], "--calib_end", n_cal,
         "--out_dir", tmp_path / "calib",
     )  # fmt: skip
     data_config = tmp_path / "pool.yaml"
@@ -137,7 +145,7 @@ def pool_config(tmp_path, files, synthetic_recording):
                         "path_emg": "emg.npz",
                         "path_calib": "calib/calibration.h5",
                         "path_gt": "spikes.npz",
-                        "start": n_cal,
+                        "adapt_start": n_cal,
                     }
                 ],
             }
@@ -150,11 +158,9 @@ def pool_config(tmp_path, files, synthetic_recording):
 def test_optimize_adapt_decomp_writes_the_best_config(tmp_path, pool_config):
     result = invoke(
         "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "muniverse",
-        "--source_fifo_from_calib", "--n_trials", 2, "--objectives", "wh_loss",
+        "--n_trials", 2, "--objectives", "wh_loss",
         "--objectives", "sv_loss", "--best_result_path", tmp_path / "search",
     )  # fmt: skip
-    best = AdaptConfig.from_yaml(tmp_path / "search" / "best_config.yaml")
-    assert best.source_fifo_from_calib
     assert (tmp_path / "search" / "study.pkl").exists()
     assert "Best setting" in result.output
 
@@ -191,7 +197,7 @@ def test_optimize_adapt_decomp_logs_every_trial_to_wandb(tmp_path, pool_config, 
     monkeypatch.setitem(sys.modules, "wandb", fake)
     invoke(
         "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "muniverse",
-        "--source_fifo_from_calib", "--n_trials", 2, "--best_result_path", tmp_path / "search",
+        "--n_trials", 2, "--best_result_path", tmp_path / "search",
         "--wandb_project", "test",
     )  # fmt: skip
     trials = [log for log in fake.logged if "optuna/trial_number" in log]
@@ -206,7 +212,7 @@ def test_wandb_sweep_adapts_the_pool_with_the_chosen_parameters(tmp_path, pool_c
     sweep_config.write_text("sweep_counts: 2\nmethod: random\n")
     invoke(
         "wandb_sweep", "--data_config", pool_config, "--sweep_config", sweep_config,
-        "--preset", "muniverse", "--source_fifo_from_calib", "--wandb_project", "test",
+        "--preset", "muniverse", "--wandb_project", "test",
     )  # fmt: skip
     assert fake.runs == 2
     assert {"synthetic/wh_loss", "synthetic/roa", "sv_loss"} <= set(fake.summary)

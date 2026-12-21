@@ -98,7 +98,7 @@ python -m benchmarks.fdsi collect --quick
 |---|---|---|
 | [`calibrate`](1_calibrate.ipynb) | `Decomposition.from_config(...).decompose()` on the first 5 s, then `select_supervised(roa_th=0.9)` | Recording |
 | [`search`](2_search.ipynb) | `optimize_adapt_decomp` on three recordings, after their calibration window | Search |
-| [`apply`](3_apply.ipynb) | `AdaptDecomp.from_calibration(...).process_data()` after the calibration window, then the scores | Configuration and recording |
+| [`apply`](3_apply.ipynb) | `AdaptDecomp.from_calibration(...).process_data()`, adapting after the calibration window, then the scores | Configuration and recording |
 | `collect` | Gathers every score into `benchmarks/fdsi/results/<version>/` | Benchmark |
 
 `apply` uses the settings your searches chose or, without any, the published ones in

@@ -3,7 +3,7 @@
 import time
 import warnings
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional, Tuple, Union
 
@@ -140,6 +140,7 @@ class AdaptDecomp:
             pca_mean=tensors["pca_mean"],
         )
         instance.gt_matched_indices = calibration.gt_matched_indices  # None if unsupervised
+        instance.calibration = calibration  # applied before adapt_start in process_data()
         instance.calib_config = calib_config
         return instance
 
@@ -154,11 +155,12 @@ class AdaptDecomp:
         preprocess: bool = True,
         processing_mode: Literal["offline", "online"] = "offline",
         save_path: Optional[str] = None,
-        adapt_from: Literal["calib_end", "emg_start"] = "calib_end",
+        adapt_start: Union[int, Literal["calib_end"]] = "calib_end",
+        adapt_end: Optional[int] = None,
         *,
         cbss_config: Optional[DecompositionConfig] = None,
     ) -> Tuple[AdaptationResult, DecompositionResult]:
-        """Calibrate on emg[calib_indices], then run AdaptDecomp over the rest of emg.
+        """Calibrate on emg[calib_indices], then adapt emg[adapt_start:adapt_end].
 
         Args:
             emg (Union[torch.Tensor, np.ndarray]): Full EMG recording, with
@@ -186,28 +188,28 @@ class AdaptDecomp:
             save_path (Optional[str], optional): Path to save per-batch
                 parameters during process_data(), used when
                 adapt_config.save_params is True. Defaults to None.
-            adapt_from (Literal["calib_end", "emg_start"], optional):
-                "calib_end" adapts emg[b:] from the end of the calibration
-                window [a, b), which must be contiguous, with the source
-                FIFO seeded from the calibration's tail, and fills [0, b)
-                with the calibration's output: its own when a is 0, else
-                Decomposition.apply() over emg[:b]. "emg_start" adapts over the
-                entire emg from its first sample, calibration window
-                included. Defaults to "calib_end".
+            adapt_start (Union[int, Literal["calib_end"]], optional): First
+                adapted sample, before, inside or after the calibration
+                window; see process_data(). "calib_end" is the end b of the
+                calibration window [a, b), which must then be contiguous. 0
+                adapts emg from its first sample. Defaults to "calib_end".
+            adapt_end (Optional[int], optional): One past the last adapted
+                sample. Defaults to None, the end of emg.
             cbss_config (Optional[DecompositionConfig], optional): Deprecated
                 alias of calib_config. Defaults to None.
 
         Raises:
-            ValueError: If emg/timestamps are malformed, adapt_from is
-                unknown, the calibration window is too short or, with
-                adapt_from="calib_end", not contiguous, calibration finds no
-                units, or calib_config.selection is set and keeps no units (see
-                Decomposition.decompose()).
+            ValueError: If emg/timestamps are malformed, adapt_start is
+                unknown (see also process_data()), the calibration window is
+                too short or, with adapt_start="calib_end", not contiguous,
+                calibration finds no units, or calib_config.selection is set
+                and keeps no units (see Decomposition.decompose()).
 
         Returns:
             Tuple[AdaptationResult, DecompositionResult]: outputs, this run's typed
-            result, with spikes and sources over the entire emg and the
-            per-batch arrays and loss totals of the adapted samples only;
+            result, with spikes and sources over emg[:adapt_end] (the
+            calibration applied before adapt_start) and the per-batch arrays
+            and loss totals of the adapted samples only;
             calibration, the DecompositionResult produced on the calibration
             window.
         """
@@ -233,12 +235,13 @@ class AdaptDecomp:
             raise ValueError(
                 f"Calibration window has only {emg_calib.shape[0]} samples — too short to calibrate."
             )
-        if adapt_from not in ("calib_end", "emg_start"):
+        if adapt_start == "calib_end":
+            adapt_start = _calib_bounds(calib_indices, emg_np.shape[0])[1]
+        elif isinstance(adapt_start, str):
             raise ValueError(
-                f"Unknown adapt_from: {adapt_from!r}. Expected 'calib_end' or 'emg_start'."
+                f"Unknown adapt_start: {adapt_start!r}. Expected 'calib_end' or a sample index."
             )
-        if adapt_from == "calib_end":
-            a, b = _calib_bounds(calib_indices, emg_np.shape[0])
+        _check_adapt_window(adapt_start, adapt_end, emg_np.shape[0])
 
         # Set config
         calib_config = copy(calib_config) if calib_config is not None else CBSSConfig()
@@ -261,26 +264,14 @@ class AdaptDecomp:
             save_path=save_path,
         )
 
-        # Adapt over the entire recording
-        if adapt_from == "emg_start":
-            outputs = instance.process_data(
-                emg, preprocess=preprocess, processing_mode=processing_mode
-            )
-            return outputs, calibration
-
-        # Adapt from the end of the calibration window, seeding the source FIFO from its tail
-        instance.state.seed_source_fifo(instance.state.sources_calib)
+        # Adapt from adapt_start, with the calibration applied before it
         outputs = instance.process_data(
-            emg_np[b:], preprocess=preprocess, processing_mode=processing_mode
+            emg_np,
+            preprocess=preprocess,
+            processing_mode=processing_mode,
+            adapt_start=adapt_start,
+            adapt_end=adapt_end,
         )
-
-        # Calibration output over [0, b): its own, or re-applied from the first sample
-        head = (
-            calibration
-            if a == 0
-            else Decomposition.from_config(calib_config).apply(emg_np[:b], calibration, ts_np[:b])
-        )
-        outputs.prepend_calibration(head)
         return outputs, calibration
 
     @property
@@ -467,37 +458,58 @@ class AdaptDecomp:
         emg: Union[torch.Tensor, np.ndarray],
         preprocess: bool = True,
         processing_mode: Literal["offline", "online"] = "offline",
+        adapt_start: int = 0,
+        adapt_end: Optional[int] = None,
     ) -> AdaptationResult:
-        """Run the full online decomposition over emg, batch by batch.
+        """Adapt emg[adapt_start:adapt_end], batch by batch.
 
-        Always calls init_data(emg, preprocess, processing_mode) first; this
-        is the one place emg ever enters an AdaptDecomp (besides run()'s
-        deprecated v1-compatible path).
+        Always calls init_data() on the adapted samples first; this is the
+        one place emg ever enters an AdaptDecomp (besides run()'s deprecated
+        v1-compatible path).
 
-        Adapts over all of emg, as given, from its first sample. To adapt
-        from the end of a calibration window [a, b) of a longer recording,
-        pass emg[b:] with config.source_fifo_from_calib set, and prepend the
-        calibration's own output to score the whole recording.
+        The whitening and source FIFOs start with the calibration's last
+        samples and sources. With adapt_start > 0, the calibration applied
+        over emg[:adapt_start] (Decomposition.apply) refills them with the
+        samples just before the start, and its spikes and sources fill
+        [0, adapt_start) of the result. In "online" mode the filter and
+        centring state still start at adapt_start.
 
         Args:
-            emg (Union[torch.Tensor, np.ndarray]): Online EMG to decompose,
-                with shape (samples, channels).
-            preprocess (bool, optional): Forwarded to init_data(). Defaults
+            emg (Union[torch.Tensor, np.ndarray]): EMG with shape (samples,
+                channels), e.g. a whole recording.
+            preprocess (bool, optional): Forwarded to init_data(); also
+                whether the calibration filters emg[:adapt_start]. Defaults
                 to True.
             processing_mode (Literal["offline", "online"], optional):
                 Forwarded to init_data(); see its docstring/the class
                 docstring's mode table. Defaults to "offline".
+            adapt_start (int, optional): First adapted sample. Defaults to 0.
+            adapt_end (Optional[int], optional): One past the last adapted
+                sample. Defaults to None, the end of emg.
 
         Raises:
-            ValueError: If config.save_params is True with save_path unset.
+            ValueError: If config.save_params is True with save_path unset,
+                [adapt_start, adapt_end) selects no samples of emg, or
+                adapt_start is above 0 but below state.seed_samples.
 
         Returns:
-            AdaptationResult: This run's typed output.
+            AdaptationResult: This run's typed output, with spikes and
+            sources over emg[:adapt_end] and the per-batch arrays and loss
+            totals of the adapted samples only.
         """
         if self.config.save_params and self.save_path is None:
             raise ValueError("config.save_params=True requires save_path to be set.")
+        n_samples = _check_adapt_window(adapt_start, adapt_end, emg.shape[0])
 
         started = datetime.now(timezone.utc)
+        emg = emg[:n_samples]
+        head = None
+        if adapt_start > 0:
+            # Refill the FIFOs with the calibration applied before the start
+            config = replace(self.calib_config, preprocess_emg=preprocess)
+            head = Decomposition.from_config(config).apply(emg[:adapt_start], self.calibration)
+            self.state.seed_fifos(torch.as_tensor(head.emg), torch.as_tensor(head.sources))
+            emg = emg[adapt_start:]
         self.init_data(emg, preprocess, processing_mode)
         dataset = DataLoader(
             self.data, batch_size=self.config.batch_size, shuffle=False, drop_last=False
@@ -542,7 +554,12 @@ class AdaptDecomp:
             self.wh_loss_total, self.sv_loss_total, self.total_loss = self._compute_losses()
 
         outputs = self._format_outputs()
-        outputs.run = get_run_record("adaptation", started, self.config.device, emg.shape)
+        if head is not None:
+            outputs.prepend_calibration(head)
+        outputs.run = get_run_record(
+            "adaptation", started, self.config.device, (n_samples, emg.shape[1])
+        )
+        outputs.run["input"].update(adapt_start=adapt_start, adapt_end=n_samples)
         if self.config.save_params:
             self.saver._save(outputs.to_dict(), outputs.to_attrs())
         return outputs
@@ -1626,6 +1643,31 @@ def _calib_bounds(calib_indices: Union[slice, np.ndarray], n_samples: int) -> Tu
     if idx.size == 0 or np.any(np.diff(idx) != 1):
         raise ValueError("calib_indices must select a non-empty, contiguous window.")
     return int(idx[0]), int(idx[-1]) + 1
+
+
+def _check_adapt_window(adapt_start: int, adapt_end: Optional[int], n_samples: int) -> int:
+    """Check that [adapt_start, adapt_end) selects samples of an EMG with n_samples samples.
+
+    Args:
+        adapt_start (int): First adapted sample.
+        adapt_end (Optional[int]): One past the last adapted sample, or None for the end.
+        n_samples (int): Samples of the EMG.
+
+    Raises:
+        ValueError: If adapt_start is not an integer or the window selects no samples.
+
+    Returns:
+        int: adapt_end resolved to a sample count, at most n_samples.
+    """
+    end = n_samples if adapt_end is None else min(int(adapt_end), n_samples)
+    if not isinstance(adapt_start, (int, np.integer)) or isinstance(adapt_start, bool):
+        raise ValueError(f"adapt_start must be a sample index, got {adapt_start!r}.")
+    if not 0 <= adapt_start < end:
+        raise ValueError(
+            f"adapt_start={adapt_start} and adapt_end={adapt_end} select no samples of an EMG "
+            f"with {n_samples}."
+        )
+    return end
 
 
 def _to_numpy(x: Union[np.ndarray, torch.Tensor]) -> np.ndarray:

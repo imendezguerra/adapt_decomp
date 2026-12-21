@@ -114,6 +114,7 @@ nav:
       - Plot results: how-to/plot-results.md
       - Process online: how-to/process-online.md
       - Use the command line: how-to/use-the-command-line.md
+      - Run in a container: how-to/run-in-a-container.md
       - Run on a cluster: how-to/run-on-a-cluster.md
   - Paper example: notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb
   - FDSI benchmark:

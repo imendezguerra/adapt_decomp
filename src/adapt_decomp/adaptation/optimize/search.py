@@ -200,8 +200,13 @@ def _make_study(
 def _describe_input(dataset: PooledDataset) -> Dict[str, Any]:
     """A pool entry's EMG in the search's run record: its file and window, or its shape."""
     if isinstance(dataset, PooledDatasetDisk):
-        return {"file": dataset.path_emg.name, "start": dataset.start, "stop": dataset.stop}
-    return {"file": None, "shape": list(dataset.emg.shape)}
+        return {
+            "file": dataset.path_emg.name,
+            "calib_start": dataset.calib_start,
+            "adapt_start": dataset.adapt_start,
+            "adapt_end": dataset.adapt_end,
+        }
+    return {"file": None, "shape": list(dataset.emg.shape), "adapt_start": dataset.adapt_start}
 
 
 def optimize_adapt_decomp(

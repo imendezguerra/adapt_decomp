@@ -1,5 +1,6 @@
 """Configuration dataclass for adaptive EMG decomposition."""
 
+import warnings
 from dataclasses import dataclass, field, fields
 from importlib.resources import files
 from pathlib import Path
@@ -29,6 +30,7 @@ class _LegacyConfig:
     spike_height_mult: int = 3
     spike_prev_weight: int = 5
     cov_alpha: float = 0.1
+    source_fifo_from_calib: bool = False
 
 
 @dataclass
@@ -44,6 +46,8 @@ class AdaptConfig(_LegacyConfig):
         spike_height_mult (int): Legacy, ignored.
         spike_prev_weight (int): Legacy, ignored.
         cov_alpha (float): Legacy, ignored.
+        source_fifo_from_calib (bool): Legacy, ignored: the FIFOs start from the calibration,
+            or from the recording before adapt_start (AdaptDecomp.process_data).
         fs (int): Sampling frequency, in Hz.
         device (Literal["cpu", "cuda", "mps", None]): Compute device. None picks CUDA,
             then MPS, then the CPU.
@@ -115,9 +119,6 @@ class AdaptConfig(_LegacyConfig):
             covariance FIFO. None uses twice the extended dimension.
         source_fifo_batches (int): Past batches of sources kept to detect spikes at the
             start of each batch.
-        source_fifo_from_calib (bool): Whether to seed the source FIFO with the
-            calibration's last sources, for EMG that starts where calibration ends,
-            e.g. process_data(emg[b:]) after a calibration window [a, b).
         max_sigma_batches (int): Maximum calibration batches used to estimate the
             calibration statistics the losses are normalised by.
         debug (bool): Whether to store per-batch diagnostics in
@@ -186,7 +187,6 @@ class AdaptConfig(_LegacyConfig):
     # FIFOs and calibration statistics
     fifo_length: Optional[int] = None
     source_fifo_batches: int = 2
-    source_fifo_from_calib: bool = False
     max_sigma_batches: int = 300
 
     # Debugging
@@ -200,6 +200,13 @@ class AdaptConfig(_LegacyConfig):
         self.spike_min_dist = int(self.spike_min_dist_ms * self.fs / 1000)
         self.batch_size = int(self.batch_ms * self.fs / 1000)
         validate_literals(self)
+        if self.source_fifo_from_calib:
+            warnings.warn(
+                "source_fifo_from_calib is ignored: the FIFOs start from the calibration, or "
+                "from the recording before adapt_start (AdaptDecomp.process_data).",
+                UserWarning,
+                stacklevel=3,
+            )
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialise config fields to a YAML-safe dict.

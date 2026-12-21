@@ -11,10 +11,10 @@ each option in depth.
 --8<-- "tune.py:pool"
 ```
 
-`start` (and `stop`) select the samples every trial adapts and scores, the EMG and the ground
-truth alike: here from the end of the 5 s calibration window, so the search scores the same part
-of the recording as [adapting from the calibration end](adapt-from-calibration-end.md).
-`source_fifo_from_calib` starts each trial's source FIFO from the calibration's last sources.
+`adapt_start` (and `adapt_end`) select the samples every trial adapts and scores: here from the
+end of the 5 s calibration window, as when
+[adapting from the calibration end](adapt-from-calibration-end.md). For a calibration window that
+starts later in the recording, give its first sample as `calib_start`.
 
 For pools too large to keep in memory, `load_pooled_calib_disk` takes the same `datasets` list
 and loads each recording per trial instead.

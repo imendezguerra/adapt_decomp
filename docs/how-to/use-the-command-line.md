@@ -27,15 +27,15 @@ functions, and follow its conventions:
   `calibrate_and_process`. **Options** are named, `--name value`, and come in any order.
   `--help` marks the required ones.
 - **Option names** are the Python argument names, with their underscores: `--n_trials`,
-  `--best_result_path`, `--source_fifo_from_calib`.
+  `--best_result_path`, `--adapt_start`.
 - **Flags** come in pairs: `--compute_roa` turns an option on, `--no-compute_roa` turns it off.
-  Left out, the default applies; for `--source_fifo_from_calib`, the adaptation config's.
+  Left out, the default applies.
 - **Lists**: repeat the option, as in `--objectives wh_loss --objectives sv_loss`.
-- **Choices**: `--preset`, `--processing_mode`, `--adapt_from`, `--objectives`, `--emg_loader`
-  and `--gt_loader` accept a fixed set of values, which `--help` lists.
-- **Samples, not seconds**: `--start`, `--stop`, `--calib_start` and `--calib_stop` are sample
-  indices, like `start` and `stop` in a [pool](../guide/optimisation.md#the-pool); 5 s at
-  2048 Hz is 10240. A window includes its start and excludes its stop, like a Python slice.
+- **Choices**: `--preset`, `--processing_mode`, `--objectives`, `--emg_loader` and
+  `--gt_loader` accept a fixed set of values, which `--help` lists.
+- **Samples, not seconds**: `--calib_start`, `--calib_end`, `--adapt_start` and `--adapt_end` are
+  sample indices of the recording, as in a [pool](../guide/optimisation.md#the-pool); 5 s at
+  2048 Hz is 10240. A window includes its start and excludes its end, like a Python slice.
 - **The adaptation config** is `--preset NAME` or `--adapt_config FILE`, not both. With
   neither, `AdaptConfig()`'s defaults apply.
 - **The device** is the configs' `device`. The environment variable `ADAPT_DECOMP_DEVICE`
@@ -67,10 +67,10 @@ machine that produced it ([`result.run`](../guide/overview.md#what-a-saved-resul
 EMG=data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz
 GT=data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz
 
-adapt-decomp decompose $EMG --stop 10240 --gt $GT --out_dir data/fdsi_example/outputs/cli
+adapt-decomp decompose $EMG --calib_end 10240 --gt $GT --out_dir data/fdsi_example/outputs/cli
 ```
 
-CBSS decomposes the first 5 s (`--start` 0 to `--stop` 10240) with `CBSSConfig()`'s defaults,
+CBSS decomposes the first 5 s (`--calib_start` 0 to `--calib_end` 10240) with `CBSSConfig()`'s defaults,
 or the method and settings of `--calib_config`. `--gt` keeps the units that match a ground-truth unit with
 a rate of agreement of at least `--roa_th` (0.9). Without ground truth, set `selection:
 unsupervised` and its thresholds (`selection_kwargs`) in the `--calib_config` YAML instead (see
@@ -83,42 +83,45 @@ share or log it, into `--out_dir`.
 ```sh
 adapt-decomp process_data $EMG \
   --calibration data/fdsi_example/outputs/cli/calibration.h5 \
-  --preset muniverse --start 10240 --source_fifo_from_calib \
+  --preset muniverse --adapt_start 10240 \
   --out data/fdsi_example/outputs/cli/adapted.h5
 ```
 
-It adapts the calibration over the samples from `--start` (here the calibration's end, with the
-source FIFO seeded from it, as in
-[Adapt from the calibration end](adapt-from-calibration-end.md)) and saves the
-`AdaptationResult`. `--processing_mode online` preprocesses each raw batch as it would in real
+It adapts from `--adapt_start` (here the calibration's end, as in
+[Adapt from the calibration end](adapt-from-calibration-end.md); 0 by default) to `--adapt_end`
+(the end by default) and saves the `AdaptationResult`, with the calibration applied as it is up
+to `--adapt_start`. `--processing_mode online` preprocesses each raw batch as it would in real
 time (see [Process online](process-online.md)).
 
 ## Both at once: `calibrate_and_process`
 
 ```sh
-adapt-decomp calibrate_and_process $EMG --calib_stop 10240 --gt $GT --preset muniverse \
+adapt-decomp calibrate_and_process $EMG --calib_end 10240 --gt $GT --preset muniverse \
   --out_dir data/fdsi_example/outputs/cli-one-call
 ```
 
-It calibrates on `--calib_start` to `--calib_stop`, keeps the matched units and adapts from the
+It calibrates on `--calib_start` to `--calib_end`, keeps the matched units and adapts from the
 end of the window. `adapted.h5` covers the whole recording: CBSS's output over the window,
-then the adapted samples. `--adapt_from emg_start` adapts from the first sample instead (see
+then the adapted samples. `--adapt_start` takes any other sample, 0 for the first (see
 [Where to start adapting](../guide/adaptation.md#where-to-start-adapting)). It also writes the
 calibration and its config, for `process_data` with other settings.
 
 ## Tune: `optimize_adapt_decomp`
 
+Save the list of recordings to tune on as `pool.yaml`:
+
+```yaml
+--8<-- "configs/data_configs/fdsi_example.yaml"
+```
+
 ```sh
 adapt-decomp optimize_adapt_decomp \
-  --data_config configs/data_configs/fdsi_example.yaml \
-  --search_config configs/sweep_configs/sweep_optuna.yaml \
-  --preset muniverse --source_fifo_from_calib --n_trials 20 \
+  --data_config pool.yaml --preset muniverse --n_trials 20 \
   --best_result_path data/fdsi_example/outputs/cli-search
 ```
 
-Run it from the repository root: the example pool's paths are relative to it, and point to the
-calibration the [quickstart](../getting-started/quickstart.md) saves. Its recordings are
-adapted and scored from `start`, the calibration's end, hence `--source_fifo_from_calib`.
+It uses the calibration saved by `decompose` above, and adapts and scores from `adapt_start`,
+the calibration's end.
 
 - `--search_config` holds the search's settings: the search space, `objectives`, `selection`,
   `unit_selection`, `n_trials`, `n_jobs`, `n_cores`, `random_seed`, `initial_params` and the
@@ -146,9 +149,8 @@ instead of Optuna:
 
 ```sh
 adapt-decomp wandb_sweep \
-  --data_config configs/data_configs/fdsi_example.yaml \
-  --sweep_config configs/sweep_configs/sweep_wandb.yaml \
-  --preset muniverse --source_fifo_from_calib --wandb_project adapt_decomp
+  --data_config pool.yaml --sweep_config sweep_wandb.yaml \
+  --preset muniverse --wandb_project adapt_decomp
 ```
 
 [`sweep_wandb.yaml`](https://github.com/imendezguerra/adapt_decomp/blob/main/configs/sweep_configs/sweep_wandb.yaml)

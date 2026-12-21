@@ -11,7 +11,7 @@ import dataclasses
 import os
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional, TypeVar
+from typing import Annotated, Any, Dict, List, Optional, TypeVar, Union
 
 import numpy as np
 import optuna
@@ -70,13 +70,6 @@ class ProcessingMode(str, Enum):
     online = "online"
 
 
-class AdaptFrom(str, Enum):
-    """AdaptDecomp.calibrate_and_process's adapt_from."""
-
-    calib_end = "calib_end"
-    emg_start = "emg_start"
-
-
 class Objective(str, Enum):
     """optimize_adapt_decomp's objectives."""
 
@@ -117,14 +110,9 @@ AdaptConfigOption = Annotated[
         "AdaptConfig()'s defaults.",
     ),
 ]
-SourceFifoOption = Annotated[
-    Optional[bool],
-    typer.Option(
-        "--source_fifo_from_calib/--no-source_fifo_from_calib",
-        help="Seed the source FIFO with the calibration's last sources: on when the EMG "
-        "starts where the calibration window ends. Omit to keep the config's.",
-        show_default=False,
-    ),
+AdaptEndOption = Annotated[
+    Optional[int],
+    typer.Option("--adapt_end", help="One past the last adapted sample. Omit for the end."),
 ]
 GtOption = Annotated[
     Optional[Path],
@@ -223,17 +211,12 @@ def _calib_config(path: Optional[Path]) -> DecompositionConfig:
     )
 
 
-def _adapt_config(
-    preset: Optional[Preset],
-    adapt_config: Optional[Path],
-    source_fifo_from_calib: Optional[bool] = None,
-) -> AdaptConfig:
+def _adapt_config(preset: Optional[Preset], adapt_config: Optional[Path]) -> AdaptConfig:
     """Load the adaptation config from --preset or --adapt_config.
 
     Args:
         preset (Optional[Preset]): A preset name, or None.
         adapt_config (Optional[Path]): An AdaptConfig YAML, or None.
-        source_fifo_from_calib (Optional[bool]): Overrides the config's, unless None.
 
     Raises:
         typer.BadParameter: If both preset and adapt_config are given.
@@ -249,9 +232,27 @@ def _adapt_config(
         config = AdaptConfig.from_yaml(adapt_config)
     else:
         config = AdaptConfig()
-    if source_fifo_from_calib is not None:
-        config.source_fifo_from_calib = source_fifo_from_calib
     return _override_device(config)
+
+
+def _parse_adapt_start(value: str) -> Union[int, str]:
+    """Read --adapt_start: calib_end or a sample index.
+
+    Args:
+        value (str): The option's text.
+
+    Raises:
+        typer.BadParameter: If it is neither.
+
+    Returns:
+        Union[int, str]: "calib_end", or the sample index.
+    """
+    if value == "calib_end":
+        return value
+    try:
+        return int(value)
+    except ValueError:
+        raise typer.BadParameter(f"{value!r}: use calib_end or a sample index.") from None
 
 
 def _timestamps(n_samples: int, fs: float) -> np.ndarray:
@@ -433,12 +434,14 @@ def decompose(
         ),
     ],
     calib_config: CalibConfigOption = None,
-    start: Annotated[
-        int, typer.Option("--start", help="First sample of the calibration window.")
+    calib_start: Annotated[
+        int, typer.Option("--calib_start", help="First sample of the calibration window.")
     ] = 0,
-    stop: Annotated[
+    calib_end: Annotated[
         Optional[int],
-        typer.Option("--stop", help="One past its last sample. Omit for the end of the recording."),
+        typer.Option(
+            "--calib_end", help="One past its last sample. Omit for the end of the recording."
+        ),
     ] = None,
     gt: GtOption = None,
     roa_th: RoaThOption = 0.9,
@@ -448,7 +451,7 @@ def decompose(
     """Calibrate: find the motor units in a window of a recording (Decomposition.decompose)."""
     config = _calib_config(calib_config)
     emg_data = load_emg(emg, emg_loader.value)
-    window = slice(start, stop)
+    window = slice(calib_start, calib_end)
     calibration = Decomposition.from_config(config).decompose(
         emg_data[window], _timestamps(emg_data.shape[0], config.fs)[window]
     )
@@ -487,14 +490,15 @@ def process_data(
     ] = None,
     preset: PresetOption = None,
     adapt_config: AdaptConfigOption = None,
-    start: Annotated[
-        int, typer.Option("--start", help="First sample adapted, e.g. the calibration's end.")
+    adapt_start: Annotated[
+        int,
+        typer.Option(
+            "--adapt_start",
+            help="First adapted sample, e.g. the calibration's end. The calibration applied "
+            "before it fills the output there and seeds the adaptation.",
+        ),
     ] = 0,
-    stop: Annotated[
-        Optional[int],
-        typer.Option("--stop", help="One past the last sample adapted. Omit for the end."),
-    ] = None,
-    source_fifo_from_calib: SourceFifoOption = None,
+    adapt_end: AdaptEndOption = None,
     processing_mode: ProcessingModeOption = ProcessingMode.offline,
     emg_loader: EmgLoaderOption = FileFormat.npz,
 ) -> None:
@@ -504,10 +508,13 @@ def process_data(
         calib_config=DecompositionConfig.from_yaml(calibration_config)
         if calibration_config
         else None,
-        adapt_config=_adapt_config(preset, adapt_config, source_fifo_from_calib),
+        adapt_config=_adapt_config(preset, adapt_config),
     )
     result = adapter.process_data(
-        load_emg(emg, emg_loader.value)[start:stop], processing_mode=processing_mode.value
+        load_emg(emg, emg_loader.value),
+        processing_mode=processing_mode.value,
+        adapt_start=adapt_start,
+        adapt_end=adapt_end,
     )
     result.run["input"]["file"] = emg.name
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -518,9 +525,9 @@ def process_data(
 @app.command(name="calibrate_and_process")
 def calibrate_and_process(
     emg: EmgArgument,
-    calib_stop: Annotated[
+    calib_end: Annotated[
         int,
-        typer.Option("--calib_stop", help="One past the last sample of the calibration window."),
+        typer.Option("--calib_end", help="One past the last sample of the calibration window."),
     ],
     out_dir: Annotated[
         Path,
@@ -535,15 +542,17 @@ def calibrate_and_process(
     calib_config: CalibConfigOption = None,
     preset: PresetOption = None,
     adapt_config: AdaptConfigOption = None,
-    adapt_from: Annotated[
-        AdaptFrom,
+    adapt_start: Annotated[
+        str,
         typer.Option(
-            "--adapt_from",
-            help="calib_end adapts after the calibration window, with the calibration's output "
-            "before it; "
-            "emg_start adapts the whole recording.",
+            "--adapt_start",
+            parser=_parse_adapt_start,
+            metavar="<calib_end|int>",
+            help="First adapted sample: calib_end (the calibration's end) or a sample index, "
+            "with the calibration's output before it. 0 adapts the whole recording.",
         ),
-    ] = AdaptFrom.calib_end,
+    ] = "calib_end",
+    adapt_end: AdaptEndOption = None,
     gt: GtOption = None,
     roa_th: RoaThOption = 0.9,
     processing_mode: ProcessingModeOption = ProcessingMode.offline,
@@ -553,7 +562,7 @@ def calibrate_and_process(
     """Calibrate on a window, then adapt over the recording (AdaptDecomp.calibrate_and_process)."""
     config = _calib_config(calib_config)
     emg_data = load_emg(emg, emg_loader.value)
-    window = slice(calib_start, calib_stop)
+    window = slice(calib_start, calib_end)
     run_config = config
     if gt is not None:
         gt_spikes = load_gt(gt, emg_data.shape[0], gt_loader.value)
@@ -569,7 +578,8 @@ def calibrate_and_process(
         calib_config=run_config,
         adapt_config=_adapt_config(preset, adapt_config),
         processing_mode=processing_mode.value,
-        adapt_from=adapt_from.value,
+        adapt_start=adapt_start,
+        adapt_end=adapt_end,
     )
     calibration.run["input"]["file"] = result.run["input"]["file"] = emg.name
     _save_calibration(calibration, config, out_dir)  # config: without the ground truth
@@ -601,7 +611,6 @@ def optimize_adapt_decomp(
     ] = None,
     preset: PresetOption = None,
     adapt_config: AdaptConfigOption = None,
-    source_fifo_from_calib: SourceFifoOption = None,
     objectives: Annotated[
         Optional[List[Objective]],
         typer.Option(
@@ -637,7 +646,7 @@ def optimize_adapt_decomp(
     wandb = _wandb() if wandb_project is not None else None
     pool = _load_pool(data_config)
     settings = _read_yaml(search_config)
-    base_config = _adapt_config(preset, adapt_config, source_fifo_from_calib)
+    base_config = _adapt_config(preset, adapt_config)
 
     param_space = settings.get("param_space")
     if param_space is not None:
@@ -702,7 +711,6 @@ def wandb_sweep(
     wandb_project: Annotated[str, typer.Option("--wandb_project", help="wandb project.")],
     preset: PresetOption = None,
     adapt_config: AdaptConfigOption = None,
-    source_fifo_from_calib: SourceFifoOption = None,
     sweep_counts: Annotated[
         Optional[int],
         typer.Option("--sweep_counts", help="Overrides the sweep config's (default 20)."),
@@ -711,7 +719,7 @@ def wandb_sweep(
     """Search with a wandb sweep: each run adapts the pool with the parameters wandb chose."""
     wandb = _wandb()
     pool = _load_pool(data_config)
-    base_config = _adapt_config(preset, adapt_config, source_fifo_from_calib)
+    base_config = _adapt_config(preset, adapt_config)
     sweep_settings = _read_yaml(sweep_config)
     counts = sweep_settings.pop("sweep_counts", 20)  # wandb.sweep must not see it
     config_fields = {field.name for field in dataclasses.fields(AdaptConfig) if field.init}
@@ -723,14 +731,18 @@ def wandb_sweep(
         outputs, roa = {}, {}
         for name, dataset in pool.items():
             emg, calibration, calib_config, preprocess, gt_paired = dataset.resolve()
+            start = dataset.adapt_start
             outputs[name] = AdaptDecomp.from_calibration(
                 calibration=calibration,
                 calib_config=calib_config,
                 adapt_config=copy.deepcopy(config),
-            ).process_data(emg, preprocess=preprocess)
+            ).process_data(emg, preprocess=preprocess, adapt_start=start)
             roa[name] = (
                 compare_paired_spikes(
-                    gt_paired, outputs[name].spikes.numpy(), fs=config.fs, tol_spike_ms=2
+                    gt_paired[start:],
+                    outputs[name].spikes[start:].numpy(),
+                    fs=config.fs,
+                    tol_spike_ms=2,
                 ).roa
                 if gt_paired is not None
                 else None

@@ -57,3 +57,11 @@ def test_fixed_preset_switches_every_adaptation_off():
 def test_unknown_preset_raises_with_the_valid_names():
     with pytest.raises(ValueError, match="muniverse"):
         AdaptConfig.from_preset("not_a_preset")
+
+
+def test_removed_source_fifo_flag_still_loads_and_warns_when_set(tmp_path):
+    """A YAML saved with source_fifo_from_calib loads; true warns that it is ignored."""
+    path = tmp_path / "old.yaml"
+    path.write_text("source_fifo_from_calib: true\n")
+    with pytest.warns(UserWarning, match="source_fifo_from_calib is ignored"):
+        AdaptConfig.from_yaml(path)

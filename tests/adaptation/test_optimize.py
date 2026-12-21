@@ -5,6 +5,7 @@ objective count. Resource planning and worker processes are in test_optimize_res
 a search on a drifting synthetic recording is in tests/test_pipeline.py.
 """
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
@@ -26,7 +27,7 @@ from adapt_decomp.adaptation.optimize.pareto import (
     update_front,
 )
 from adapt_decomp.adaptation.optimize.persistence import save_study_snapshot
-from adapt_decomp.adaptation.optimize.scoring import suggest_overrides
+from adapt_decomp.adaptation.optimize.scoring import score_dataset, suggest_overrides
 from adapt_decomp.adaptation.optimize.search import _make_study
 from adapt_decomp.adaptation.optimize.units import select_pool_units
 
@@ -377,3 +378,30 @@ def test_pareto_search_over_a_disk_pool(make_disk_dataset, make_optimize_kwargs,
     for log in logs:
         assert "loss" not in log and log["objectives"] == ("wh_loss", "sv_loss")
         assert len(log["values"]) == 2 and isinstance(log["on_front"], bool)
+
+
+def test_score_dataset_scores_only_the_samples_from_adapt_start(make_memory_pool, tmp_path):
+    """The saved output covers the recording, but ground truth before adapt_start
+    doesn't change the score."""
+    pool, base_config = make_memory_pool(gt=True)
+    entry = replace(pool["dataset_a"], adapt_start=100)
+    other_head = entry.gt_paired_bin.copy()
+    other_head[:100] = 1 - other_head[:100]
+
+    def score(dataset):
+        return score_dataset(
+            dataset,
+            {},
+            tmp_path / "out.h5",
+            run_config=base_config,
+            compute_roa=True,
+            roa_kwargs={"fs": base_config.fs, "tol_spike_ms": 2},
+            unit_selection=None,
+            unit_selection_kwargs={},
+        )
+
+    losses = score(entry)
+    assert losses["roa_per_unit"] == score(replace(entry, gt_paired_bin=other_head))["roa_per_unit"]
+    saved = AdaptationResult.load(tmp_path / "out.h5")
+    assert saved.spikes.shape[0] == entry.emg.shape[0]
+    assert saved.run["input"]["adapt_start"] == 100

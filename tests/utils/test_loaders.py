@@ -344,10 +344,11 @@ class TestLoadPooledCalibMemory:
 
         assert pool["dataset_b_no_gt"].gt_paired_bin is None
 
-    def test_start_stop_slice_emg_and_gt_after_matching_on_the_calibration(self, tmp_path):
-        """start/stop slice emg and gt_paired_bin together, after the ground
-        truth is matched to the calibration over its window, the recording's
-        first samples."""
+    def test_adapt_window_keeps_emg_and_gt_to_adapt_end_after_matching_on_the_calibration(
+        self, tmp_path
+    ):
+        """emg and gt_paired_bin are kept from the first sample to adapt_end, after the
+        ground truth is matched to the calibration over its window (calib_start)."""
         n_mu, T, C, n_full = 2, 20, 2, 60
         result = _make_cbss_result(n_mu=n_mu, T=T, C=C)
         result.save(tmp_path / "cbss.h5")
@@ -364,19 +365,28 @@ class TestLoadPooledCalibMemory:
             "path_calib": "cbss.h5",
             "path_calib_config": "calib_config.yaml",
             "path_gt": "spikes.npz",
-            "start": T,
-            "stop": 50,
+            "adapt_start": T,
+            "adapt_end": 50,
         }
 
         entry = load_pooled_calib_memory({"root": str(tmp_path), "datasets": [dataset]})["a"]
 
-        np.testing.assert_array_equal(entry.emg.numpy(), emg_full[T:50])
+        np.testing.assert_array_equal(entry.emg.numpy(), emg_full[:50])
+        assert entry.adapt_start == T
         assert entry.calibration.spikes.shape[1] == n_mu  # matched over [0, T)
         np.testing.assert_array_equal(
-            entry.gt_paired_bin, gt_dense[T:50][:, entry.calibration.gt_matched_indices]
+            entry.gt_paired_bin, gt_dense[:50][:, entry.calibration.gt_matched_indices]
         )
 
-        dataset["start"] = n_full
+        # A calibration window later in the recording: matched there
+        shifted = np.roll(gt_dense, 30, axis=0)
+        np.savez(tmp_path / "spikes.npz", spikes=shifted)
+        entry = load_pooled_calib_memory(
+            {"root": str(tmp_path), "datasets": [{**dataset, "calib_start": 30}]}
+        )["a"]
+        assert entry.calibration.spikes.shape[1] == n_mu  # matched over [30, 30 + T)
+
+        dataset["adapt_start"] = n_full
         with pytest.raises(ValueError, match="selects no samples"):
             load_pooled_calib_memory({"root": str(tmp_path), "datasets": [dataset]})
 
@@ -638,7 +648,7 @@ class TestPooledDatasetDiskResolve:
             dataset["path_gt"] = path_gt
         if fs is not None:
             dataset["fs"] = fs
-        dataset.update(window)  # start/stop
+        dataset.update(window)  # adapt_start/adapt_end
 
         pool = load_pooled_calib_disk(
             {
@@ -677,27 +687,29 @@ class TestPooledDatasetDiskResolve:
         assert gt_paired_bin.shape[0] == 60
         assert gt_paired_bin.shape[1] == calibration.spikes.shape[1]
 
-    def test_resolve_slices_emg_and_gt_to_start_stop(self, tmp_path):
-        """resolve() matches the ground truth over the calibration window, then
-        slices emg and gt_paired_bin to [start, stop) together."""
+    def test_resolve_keeps_emg_and_gt_to_adapt_end(self, tmp_path):
+        """resolve() matches the ground truth over the calibration window, then keeps
+        emg and gt_paired_bin from the first sample to adapt_end."""
         n_mu = 2
         gt_dense = np.zeros((60, n_mu), dtype=np.float32)
         gt_dense[::5] = 1  # matches _make_cbss_result's spike stride over [0, T)
         gt_dense[20:, 1] = 0  # the units differ after the calibration window
         np.savez(tmp_path / "spikes.npz", spikes=gt_dense)
 
-        entry, _ = self._build_entry(tmp_path, n_mu=n_mu, path_gt="spikes.npz", start=20, stop=50)
-        assert (entry.start, entry.stop) == (20, 50)
+        entry, _ = self._build_entry(
+            tmp_path, n_mu=n_mu, path_gt="spikes.npz", adapt_start=20, adapt_end=50
+        )
+        assert (entry.adapt_start, entry.adapt_end, entry.calib_start) == (20, 50, 0)
 
         emg, calibration, _cbss_config, _preprocess, gt_paired_bin = entry.resolve()
 
-        np.testing.assert_array_equal(emg, np.load(tmp_path / "emg.npz")["emg"][20:50])
+        np.testing.assert_array_equal(emg, np.load(tmp_path / "emg.npz")["emg"][:50])
         np.testing.assert_array_equal(
-            gt_paired_bin, gt_dense[20:50][:, calibration.gt_matched_indices]
+            gt_paired_bin, gt_dense[:50][:, calibration.gt_matched_indices]
         )
 
     def test_resolve_raises_on_an_empty_window(self, tmp_path):
-        entry, _ = self._build_entry(tmp_path, start=60)
+        entry, _ = self._build_entry(tmp_path, adapt_start=60)
         with pytest.raises(ValueError, match="selects no samples"):
             entry.resolve()
 

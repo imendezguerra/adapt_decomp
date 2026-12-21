@@ -75,9 +75,10 @@ def test_adaptation_runs_from_an_scd_calibration(synthetic_recording, scd_calibr
     adapter = AdaptDecomp.from_calibration(
         scd_calibration, adapt_config=AdaptConfig(device="cpu", fs=rec.fs, ext_fact=8)
     )
-    n_adapt = 2 * rec.fs
-    outputs = adapter.process_data(rec.emg[rec.n_cal : rec.n_cal + n_adapt])
-    assert outputs.spikes.shape == (n_adapt, scd_calibration.spikes.shape[1])
+    adapt_end = rec.n_cal + 2 * rec.fs
+    outputs = adapter.process_data(rec.emg, adapt_start=rec.n_cal, adapt_end=adapt_end)
+    assert outputs.spikes.shape == (adapt_end, scd_calibration.spikes.shape[1])
+    np.testing.assert_array_equal(outputs.spikes[: rec.n_cal], scd_calibration.spikes)
 
 
 def test_seeded_cpu_runs_are_bit_identical(synthetic_recording, scd_calibration):

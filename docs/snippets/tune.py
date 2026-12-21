@@ -26,13 +26,12 @@ pool = load_pooled_calib_memory(
                 "path_emg": f"{DATA}/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz",
                 "path_calib": str(OUT / "calibration.h5"),
                 "path_gt": f"{DATA}/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz",  # optional
-                "start": 5 * 2048,  # optional: adapt and score from the calibration's end
+                "adapt_start": 5 * 2048,  # optional: adapt and score from the calibration's end
             },
             # ... one entry per recording to pool
         ],
     }
 )
-base_config.source_fifo_from_calib = True  # each trial's EMG starts where calibration ends
 # --8<-- [end:pool]
 
 # --8<-- [start:single]

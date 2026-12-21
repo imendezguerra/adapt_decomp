@@ -275,7 +275,6 @@ class AdaptState:
         self.contrast_scope = config.contrast_scope
         self.fifo_length_cfg = config.fifo_length
         self.source_fifo_batches = config.source_fifo_batches
-        self.source_fifo_from_calib = config.source_fifo_from_calib
         self.wh_mode = config.wh_mode
         self.max_sigma_batches = config.max_sigma_batches
         self.eps = config.eps
@@ -408,12 +407,22 @@ class AdaptState:
             torch.Tensor: X_cal, the calibration data in whitening space,
             with shape (N_cal_ext, n).
         """
-        # Extend, center, and optionally apply PCA
-        X_cal = _extend_data(self.emg_calib, self.ext_fact, ext_mode=self.ext_mode).to(
-            device=self.device
-        )
-        X_cal = X_cal - X_cal.mean(0, keepdim=True)
-        return self._apply_pca(X_cal)
+        return self._to_fifo_space(self.emg_calib)
+
+    def _to_fifo_space(self, emg: torch.Tensor) -> torch.Tensor:
+        """Extend, centre and optionally PCA-project EMG, as the whitening FIFO stores it.
+
+        Args:
+            emg (torch.Tensor): Preprocessed, unextended EMG with shape
+                (samples, channels).
+
+        Returns:
+            torch.Tensor: The EMG in whitening space, before whitening, with
+            shape (samples, n).
+        """
+        X = _extend_data(emg, self.ext_fact, ext_mode=self.ext_mode).to(device=self.device)
+        X = X - X.mean(0, keepdim=True)
+        return self._apply_pca(X)
 
     def _compute_calib_kl_stats(self, X_cal: torch.Tensor) -> None:
         """Set trace_cal/kl_div_calib_mean, and Rz_cal_inv/logdet_cal in kl_to_cal
@@ -523,19 +532,41 @@ class AdaptState:
         """
         self.fifo_cov = torch.cat([self.fifo_cov, emg_batch], dim=0)[-self.fifo_samples :]
 
-    def seed_source_fifo(self, sources: torch.Tensor) -> None:
-        """Seed the source FIFO with the sources preceding the next batch.
+    @property
+    def seed_samples(self) -> int:
+        """EMG samples seed_fifos() needs: the whitening FIFO plus its extension edge."""
+        return self.fifo_samples + self.ext_fact
+
+    def seed_fifos(self, emg: torch.Tensor, sources: torch.Tensor) -> None:
+        """Refill the whitening and source FIFOs with the samples preceding the next batch.
 
         Args:
-            sources (torch.Tensor): Sources in time order, with shape
-                (samples, M); its last source_fifo_batches * batch_size rows
-                become the source FIFO.
+            emg (torch.Tensor): Preprocessed, unextended EMG just before the
+                first adapted sample, with shape (samples, channels). Its last
+                seed_samples rows fill the whitening FIFO.
+            sources (torch.Tensor): Sources over the same samples, with shape
+                (samples, M). Its last source_fifo_batches * batch_size rows
+                fill the source FIFO.
+
+        Raises:
+            ValueError: If emg has fewer than seed_samples rows.
 
         Returns:
             None
         """
-        n_rows = self.source_fifo_batches * self.batch_size
-        self.source_fifo = sources[-n_rows:].to(self.device).clone()
+        if emg.shape[0] < self.seed_samples:
+            raise ValueError(
+                f"Seeding the FIFOs needs {self.seed_samples} EMG samples before the start, "
+                f"got {emg.shape[0]}."
+            )
+        x = emg[-self.seed_samples :].to(dtype=torch.float32)
+        self.fifo_cov = self._to_fifo_space(x)[self.ext_fact :]
+        self._seed_source_fifo(sources)
+
+    def _seed_source_fifo(self, sources: torch.Tensor) -> None:
+        """Fill the source FIFO with the last source_fifo_batches * batch_size rows of sources."""
+        start = max(0, sources.shape[0] - self.source_fifo_batches * self.batch_size)
+        self.source_fifo = sources[start:].to(device=self.device, dtype=torch.float32).clone()
 
     def _compute_Rz_from_fifo(self) -> torch.Tensor:
         """Apply current wh to the FIFO and return the regularised whitened covariance.
@@ -662,18 +693,15 @@ class AdaptState:
         """Initialise adaptive centroids from calibration references, reset source FIFO,
         and compute IQR-gate statistics (Q75_cal, IQR_cal) in detection domain.
 
-        The source FIFO starts empty, or with the calibration's tail when
-        source_fifo_from_calib is set (online EMG starting where calibration
-        ends, like the whitening FIFO).
+        The source FIFO starts with the calibration's last sources, as the
+        whitening FIFO starts with its last samples; seed_fifos() replaces both.
 
         Returns:
             None
         """
         self.spikes_centr = self.spikes_centr_cal.clone()
         self.base_centr = self.base_centr_cal.clone()
-        self.source_fifo: Optional[torch.Tensor] = None
-        if self.source_fifo_from_calib:
-            self.seed_source_fifo(self.sources_calib)
+        self._seed_source_fifo(self.sources_calib)
 
         sources = self.sources_calib.to(self.device)  # [N_cal, M]
         spikes = self.spikes_calib.to(self.device)  # [N_cal, M] int32

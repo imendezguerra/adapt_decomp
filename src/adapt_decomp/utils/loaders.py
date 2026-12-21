@@ -425,41 +425,67 @@ def _resolve_pool_loaders(
     )
 
 
-def _resolve_pool_window(dataset: Dict) -> Tuple[int, Optional[int]]:
-    """Read one dataset's optional start/stop samples from its data_config entry.
+def _resolve_pool_window(dataset: Dict) -> Tuple[int, Optional[int], int]:
+    """Read one dataset's optional adapt_start, adapt_end and calib_start from its entry.
 
     Args:
         dataset (Dict): One dataset's data_config entry.
 
     Returns:
-        Tuple[int, Optional[int]]: start, 0 if unset; stop, None (the end) if unset.
+        Tuple[int, Optional[int], int]: adapt_start, 0 if unset; adapt_end, None (the end)
+        if unset; calib_start, 0 if unset.
     """
-    stop = dataset.get("stop")
-    return int(dataset.get("start", 0)), int(stop) if stop is not None else None
+    adapt_end = dataset.get("adapt_end")
+    return (
+        int(dataset.get("adapt_start", 0)),
+        int(adapt_end) if adapt_end is not None else None,
+        int(dataset.get("calib_start", 0)),
+    )
 
 
-def _sample_window(label: str, start: int, stop: Optional[int], n_samples: int) -> slice:
-    """Check that [start, stop) selects samples of a recording.
+def _match_gt(
+    calibration: DecompositionResult, spikes_gt: np.ndarray, calib_start: int, fs: float
+) -> Tuple[DecompositionResult, np.ndarray]:
+    """Keep the calibration's units that match ground truth over its window.
+
+    Args:
+        calibration (DecompositionResult): The calibration, with sources over its window.
+        spikes_gt (np.ndarray): Ground-truth spikes of the whole recording, with shape
+            (samples, units).
+        calib_start (int): First sample of the calibration window in the recording.
+        fs (float): Sampling frequency, in Hz.
+
+    Returns:
+        Tuple[DecompositionResult, np.ndarray]: the calibration narrowed to its matched
+        units (DecompositionResult.select_supervised); spikes_gt's matched units, in the
+        calibration's order, with shape (samples, M).
+    """
+    window = slice(calib_start, calib_start + calibration.sources.shape[0])
+    calibration = calibration.select_supervised(spikes_gt[window], fs=fs)
+    return calibration, spikes_gt[:, calibration.gt_matched_indices]
+
+
+def _sample_window(label: str, start: int, end: Optional[int], n_samples: int) -> slice:
+    """Check that [start, end) selects samples of a recording.
 
     Args:
         label (str): The dataset, named in the error message.
-        start (int): First sample kept.
-        stop (Optional[int]): One past the last sample kept, None for the end.
+        start (int): First adapted sample.
+        end (Optional[int]): One past the last adapted sample, None for the end.
         n_samples (int): Samples in the recording.
 
     Raises:
-        ValueError: If [start, stop) selects no samples of the recording.
+        ValueError: If [start, end) selects no samples of the recording.
 
     Returns:
-        slice: slice(start, stop).
+        slice: slice(0, end), the samples a pool entry keeps.
     """
-    window = slice(start, stop)
-    if len(range(n_samples)[window]) == 0:
+    if len(range(n_samples)[start:end]) == 0:
         raise ValueError(
-            f"{label}: start={start}, stop={stop} selects no samples of a "
+            f"{label}: adapt_start={start}, adapt_end={end} selects no samples of a "
             f"{n_samples}-sample recording."
         )
-    return window
+    return slice(0, end)
 
 
 # ------------------------------------------------------------------
@@ -473,8 +499,8 @@ class PooledDatasetMemory:
     whether the pool has one dataset or many (optimize_adapt_decomp).
 
     Attributes:
-        emg (torch.Tensor): Online EMG to decompose, with shape
-            (samples, channels).
+        emg (torch.Tensor): The recording from its first sample, up to the last
+            adapted one, with shape (samples, channels).
         calibration (DecompositionResult): This dataset's calibration result, with
             calibration.emg set (see AdaptDecomp.from_calibration). Already
             narrowed to GT-matched units when gt_paired_bin is set.
@@ -487,6 +513,9 @@ class PooledDatasetMemory:
             shape (samples, M). Required when
             optimize_adapt_decomp(compute_roa=True) is used;
             ignored otherwise. Defaults to None.
+        adapt_start (int, optional): First adapted and scored sample of emg; the
+            calibration applied before it seeds the adaptation (see
+            AdaptDecomp.process_data). Defaults to 0.
     """
 
     emg: torch.Tensor
@@ -494,6 +523,7 @@ class PooledDatasetMemory:
     calib_config: "DecompositionConfig"
     preprocess: bool = True
     gt_paired_bin: Optional[np.ndarray] = None
+    adapt_start: int = 0
 
     def resolve(
         self,
@@ -544,10 +574,13 @@ class PooledDatasetDisk:
         fs (Optional[int]): Sampling frequency override for matching
             path_gt. Defaults to None, which uses the loaded calibration's
             own fs each trial.
-        start (int, optional): First sample of the recording adapted and
-            scored, e.g. the calibration's end. Defaults to 0.
-        stop (Optional[int]): One past the last sample adapted and scored.
+        adapt_start (int, optional): First sample of the recording adapted and
+            scored, e.g. the calibration's end; the calibration applied before
+            it seeds the adaptation (see AdaptDecomp.process_data). Defaults to 0.
+        adapt_end (Optional[int]): One past the last sample adapted and scored.
             Defaults to None, the end of the recording.
+        calib_start (int, optional): First sample of the calibration window in
+            the recording, where path_gt is matched to its units. Defaults to 0.
     """
 
     path_calib: Path
@@ -559,22 +592,23 @@ class PooledDatasetDisk:
     preprocess: bool = True
     path_gt: Optional[Path] = None
     fs: Optional[int] = None
-    start: int = 0
-    stop: Optional[int] = None
+    adapt_start: int = 0
+    adapt_end: Optional[int] = None
+    calib_start: int = 0
 
     def resolve(
         self,
     ) -> Tuple[np.ndarray, DecompositionResult, "DecompositionConfig", bool, Optional[np.ndarray]]:
         """Load this dataset's calibration/EMG/ground truth fresh from disk.
 
-        Matches ground truth to calibration units via
-        DecompositionResult.select_supervised() when path_gt is set, narrowing
-        calibration to GT-matched units in the process, on the full
-        recording; then slices emg and gt_paired_bin to [start, stop).
-        Nothing is cached -- call this once per trial.
+        Matches ground truth to calibration units over the calibration window
+        (calib_start) via DecompositionResult.select_supervised() when path_gt
+        is set, narrowing calibration to GT-matched units in the process; then
+        cuts emg and gt_paired_bin at adapt_end. Nothing is cached -- call this
+        once per trial.
 
         Raises:
-            ValueError: If [start, stop) selects no samples of the recording.
+            ValueError: If [adapt_start, adapt_end) selects no samples of the recording.
 
         Returns:
             Tuple[np.ndarray, DecompositionResult, DecompositionConfig, bool, Optional[np.ndarray]]:
@@ -585,18 +619,15 @@ class PooledDatasetDisk:
             self.path_calib, self.path_calib_config, self.calib_loader
         )
         emg = load_emg(self.path_emg, self.emg_loader)
-        window = _sample_window(str(self.path_emg), self.start, self.stop, emg.shape[0])
+        window = _sample_window(str(self.path_emg), self.adapt_start, self.adapt_end, emg.shape[0])
 
-        # Match ground truth on the calibration window (samples [0, L) of the recording)
+        # Match ground truth on the calibration window
         gt_paired_bin = None
         if self.path_gt is not None:
-            spikes_gt_full = load_gt(self.path_gt, emg.shape[0], self.gt_loader)
+            spikes_gt = load_gt(self.path_gt, emg.shape[0], self.gt_loader)
             fs = self.fs if self.fs is not None else int(calibration.fs)
-            calibration = calibration.select_supervised(
-                spikes_gt_full[: calibration.sources.shape[0]],
-                fs=fs,
-            )
-            gt_paired_bin = spikes_gt_full[window, calibration.gt_matched_indices]
+            calibration, gt_paired = _match_gt(calibration, spikes_gt, self.calib_start, fs)
+            gt_paired_bin = gt_paired[window]
 
         return emg[window], calibration, calib_config, self.preprocess, gt_paired_bin
 
@@ -629,23 +660,26 @@ def load_pooled_calib_memory(data_config: Dict) -> Dict[str, Any]:
             emg_loader: <optional per-dataset override>
             gt_loader: <optional per-dataset override>
             fs: <optional -- defaults to DecompositionResult.fs (needs timestamps set)>
-            start: <optional -- first sample adapted and scored, e.g. the calibration's end;
-                    defaults to 0>
-            stop: <optional -- one past the last sample adapted and scored; defaults to the end>
+            calib_start: <optional -- first sample of the calibration window, where
+                          path_gt is matched to its units; defaults to 0>
+            adapt_start: <optional -- first sample adapted and scored, e.g. the calibration's
+                          end; the calibration applied before it seeds the adaptation;
+                          defaults to 0>
+            adapt_end: <optional -- one past the last sample adapted and scored; defaults
+                        to the end>
 
-    Ground truth (if given) is matched to each dataset's calibration via
-    DecompositionResult.select_supervised() -- the calibration itself (and therefore
-    the resulting PooledDatasetMemory) is narrowed to only GT-matched
-    units. Matching compares the calibration with the first samples of the
-    full ground truth, so the calibration window must start at sample 0;
-    only then are emg and gt_paired_bin sliced to [start, stop), together.
+    Ground truth (if given) is matched to each dataset's calibration over its
+    window via DecompositionResult.select_supervised() -- the calibration itself
+    (and therefore the resulting PooledDatasetMemory) is narrowed to only
+    GT-matched units. emg and gt_paired_bin are then kept from the first
+    sample up to adapt_end.
 
     Args:
         data_config (Dict): Parsed pooled data_config YAML, as above.
 
     Raises:
-        ValueError: If a dataset's [start, stop) selects no samples of its
-            recording.
+        ValueError: If a dataset's [adapt_start, adapt_end) selects no samples of
+            its recording.
 
     Returns:
         Dict[str, Any]: Dataset name -> PooledDatasetMemory, ready to
@@ -669,25 +703,24 @@ def load_pooled_calib_memory(data_config: Dict) -> Dict[str, Any]:
             calib_loader,
         )
         emg_full = load_emg(root / dataset["path_emg"], emg_loader)
-        window = _sample_window(dataset["name"], *_resolve_pool_window(dataset), emg_full.shape[0])
+        adapt_start, adapt_end, calib_start = _resolve_pool_window(dataset)
+        window = _sample_window(dataset["name"], adapt_start, adapt_end, emg_full.shape[0])
 
-        # Match ground truth on the calibration window (samples [0, L) of the recording)
+        # Match ground truth on the calibration window
         gt_paired_bin = None
         if dataset.get("path_gt") is not None:
-            spikes_gt_full = load_gt(root / dataset["path_gt"], emg_full.shape[0], gt_loader)
+            spikes_gt = load_gt(root / dataset["path_gt"], emg_full.shape[0], gt_loader)
             fs = int(dataset["fs"]) if "fs" in dataset else int(calib_result.fs)
-            calib_result = calib_result.select_supervised(
-                spikes_gt_full[: calib_result.sources.shape[0]],
-                fs=fs,
-            )
-            gt_paired_bin = spikes_gt_full[window, calib_result.gt_matched_indices]
+            calib_result, gt_paired = _match_gt(calib_result, spikes_gt, calib_start, fs)
+            gt_paired_bin = gt_paired[window]
 
         pool[dataset["name"]] = PooledDatasetMemory(
-            emg=torch.from_numpy(emg_full[window].copy()),  # a copy: the full recording is freed
+            emg=torch.from_numpy(emg_full[window].copy()),  # a copy: the rest is freed
             calibration=calib_result,
             calib_config=calib_config,
             preprocess=dataset.get("preprocess", default_preprocess),
             gt_paired_bin=gt_paired_bin,
+            adapt_start=adapt_start,
         )
     return pool
 
@@ -721,12 +754,10 @@ def load_pooled_calib_disk(data_config: Dict) -> Dict[str, Any]:
             emg_loader: <optional per-dataset override>
             gt_loader: <optional per-dataset override>
             fs: <optional -- defaults to the loaded calibration's own fs each trial>
-            start: <optional -- first sample adapted and scored, e.g. the calibration's end;
-                    defaults to 0>
-            stop: <optional -- one past the last sample adapted and scored; defaults to the end>
+            calib_start, adapt_start, adapt_end: <optional -- as load_pooled_calib_memory's>
 
-    Each trial matches ground truth on the full recording, then slices emg
-    and gt_paired_bin to [start, stop) (see PooledDatasetDisk.resolve).
+    Each trial matches ground truth over the calibration window, then keeps
+    emg and gt_paired_bin up to adapt_end (see PooledDatasetDisk.resolve).
 
     Args:
         data_config (Dict): Parsed pooled data_config YAML, as above.
@@ -748,7 +779,7 @@ def load_pooled_calib_disk(data_config: Dict) -> Dict[str, Any]:
         calib_loader, emg_loader, gt_loader = _resolve_pool_loaders(dataset, defaults)
         path_gt = dataset.get("path_gt")
         path_calib_config = dataset.get("path_calib_config")
-        start, stop = _resolve_pool_window(dataset)
+        adapt_start, adapt_end, calib_start = _resolve_pool_window(dataset)
         pool[dataset["name"]] = PooledDatasetDisk(
             path_calib=root / dataset["path_calib"],
             path_emg=root / dataset["path_emg"],
@@ -759,8 +790,9 @@ def load_pooled_calib_disk(data_config: Dict) -> Dict[str, Any]:
             preprocess=dataset.get("preprocess", default_preprocess),
             path_gt=root / path_gt if path_gt is not None else None,
             fs=int(dataset["fs"]) if "fs" in dataset else None,
-            start=start,
-            stop=stop,
+            adapt_start=adapt_start,
+            adapt_end=adapt_end,
+            calib_start=calib_start,
         )
     return pool
 
