@@ -5,7 +5,9 @@ ENV PATH=/opt/conda/bin:$PATH \
     MPLBACKEND=Agg \
     MPLCONFIGDIR=/tmp/matplotlib \
     XDG_CACHE_HOME=/tmp/.cache \
-    ADAPT_DECOMP_DEVICE=cpu
+    ADAPT_DECOMP_DEVICE=cpu \
+    OMP_NUM_THREADS=8 \
+    OPENBLAS_NUM_THREADS=8
 
 # Environment: slow, changes rarely
 COPY environment.runtime.yaml /tmp/env.yaml

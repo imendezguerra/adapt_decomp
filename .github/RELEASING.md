@@ -1,6 +1,7 @@
 # Releasing
 
 Maintainer notes for publishing a new version: the package on [PyPI](https://pypi.org/project/adapt-decomp/),
+its container image on GitHub's registry (GHCR; see [`CONTAINERS.md`](CONTAINERS.md)),
 its data on [Zenodo](https://zenodo.org), the benchmark results and the documentation.
 Day-to-day development checks (pre-commit, `ci.yml`, the docs build) are described in
 [`CONTRIBUTING.md`](../CONTRIBUTING.md#automated-checks).
@@ -24,18 +25,22 @@ Publishing a GitHub release, or clicking *Run workflow*, starts:
 
 | Event | `ci.yml` | `docs.yml` | `publish.yml` |
 |---|---|---|---|
-| Publish a GitHub release | ✅ (called by publish) | build + **deploy** | upload to **PyPI** |
-| *Run workflow* button | ✅ (called by publish) | build + **deploy** | upload to **TestPyPI** |
+| Publish a GitHub release | ✅ (called by publish) | build + **deploy** | upload to **PyPI**, tag the image `X.Y.Z` |
+| *Run workflow* button | ✅ (called by publish) | build + **deploy** | upload to **TestPyPI**, tag the image `X.Y.Z-rehearsal` |
 
 `publish.yml` runs the whole CI suite, builds the wheel and sdist once, checks that the tag
-matches `__version__`, `CITATION.cff` and a `CHANGELOG.md` section, then uploads through PyPI
-Trusted Publishing (no stored token) once you approve the `pypi` environment, and attaches the
-files to the GitHub release. With Zenodo's GitHub integration on, the release is also archived
+matches `__version__`, `CITATION.cff` and a `CHANGELOG.md` section, then builds and tests the
+container image from that wheel. Once you approve the `pypi` environment, it uploads through PyPI
+Trusted Publishing (no stored token), tags the image and attaches the files to the GitHub
+release. With Zenodo's GitHub integration on, the release is also archived
 with a DOI.
 
 > **Versions are permanent.** PyPI never accepts the same version twice, even after deleting
 > it. A broken release can only be *yanked* and followed by a new version. Rehearse on TestPyPI
 > first.
+>
+> GHCR, unlike PyPI, does let a tag be overwritten. Never re-push a released image tag: a broken
+> image gets a new patch version too.
 
 ## Versions
 
@@ -129,6 +134,13 @@ outputs. When a release changes the benchmark's results:
     ```
     TestPyPI also refuses a version it has already seen. To rehearse twice, use a pre-release
     version such as `1.1.0rc1`. The manual run also deploys the docs from `main`.
+
+    Then check the image, ideally on a Mac and on Windows as well as Linux. After the first
+    rehearsal, make it public before you try ([One-off setup](#one-off-setup), step 6).
+    ```sh
+    docker buildx imagetools inspect ghcr.io/imendezguerra/adapt-decomp:X.Y.Z-rehearsal   # amd64 and arm64
+    docker run --rm ghcr.io/imendezguerra/adapt-decomp:X.Y.Z-rehearsal data list
+    ```
 5. **Tag the release commit:**
     ```sh
     git checkout main && git pull                 # tag exactly what is on GitHub
@@ -140,11 +152,13 @@ outputs. When a release changes the benchmark's results:
 6. **Release:** *Releases → Draft a new release*, choose the tag, paste the `CHANGELOG.md`
    section as the notes (flagging deprecations and the data DOIs), and click **Publish
    release**.
-7. **Approve** the `pypi` deployment when the workflow pauses at *Upload to PyPI*.
+7. **Approve** the `pypi` deployment when the workflow pauses at *Upload to PyPI*. This approves
+    the image too: it is already built and tested, and gets its tag after the upload.
 8. **Verify:**
     - `pip install adapt-decomp` installs the new version;
     - the [PyPI page](https://pypi.org/project/adapt-decomp/) and the
       [docs](https://imendezguerra.github.io/adapt_decomp/) show it;
+    - `docker run --rm ghcr.io/imendezguerra/adapt-decomp:X.Y.Z data list` works;
     - Zenodo has archived the release under the software's concept DOI.
 9. **Back-link the data:** on each data record published for this release, add a *related
    identifier* ("is supplement to") pointing at the release's DOI. This edits metadata only,
@@ -179,6 +193,11 @@ outputs. When a release changes the benchmark's results:
 5. **Zenodo:** sign in to [Zenodo](https://zenodo.org) with GitHub and switch on this
    repository. Every GitHub release is then archived with a DOI, using the metadata in
    `CITATION.cff`.
+6. **Container image:** nothing to set up before the first rehearsal: the workflow logs in with
+   its own `GITHUB_TOKEN`. That run creates the GHCR package, usually **private**. On your GitHub
+   profile, open *Packages → adapt-decomp → Package settings* and change its visibility to
+   public, which can't be undone. Don't create the package by pushing an image by hand first: the
+   workflow may then have no write access to it.
 
 ## Maintenance
 
@@ -189,6 +208,9 @@ Dependabot is off, so these updates are manual:
 - **Hook versions:** `pre-commit autoupdate`, then `pre-commit run --all-files`.
 - **Dependency pins:** update `environment.yaml` when moving to new versions, check the
   reproducibility test, and regenerate its reference only if results are meant to change.
+- **Container image:** copy changed pins from `environment.yaml` to `environment.runtime.yaml`,
+  and update the base image's digest in the `Dockerfile`
+  ([Update it](CONTAINERS.md#update-it)): a pinned image gets no security fixes.
 - **Python versions:** the test matrix stops at 3.12 because `numpy<2` has no wheels for 3.13.
   When the numpy pin is lifted, extend the matrix in `ci.yml`, the classifiers in
   `pyproject.toml` and the `minimum-deps` Python version.
@@ -214,6 +236,14 @@ Dependabot is off, so these updates are manual:
     git push origin vX.Y.Z
     ```
     Only reuse a tag if nothing reached PyPI. Once a version is uploaded, release the next one.
+- **The image fails to build or to pass its tests:** nothing reached PyPI. Reproduce it on your
+  machine ([Test it](CONTAINERS.md#test-it)), then delete the release and its
+  tag, fix the problem on `main` and release again, as above. If the cause was temporary, such as a
+  download error, use *Re-run failed jobs* instead.
+- **The image push is denied:** in the package's settings on GitHub, under *Manage Actions
+  access*, give this repository the *Write* role, then *Re-run failed jobs*.
+- **PyPI has the version but *Tag the image* failed:** use *Re-run failed jobs*. The image is
+  already on GHCR and only needs its tag.
 - **Upload fails with an OIDC / "invalid publisher" error:** the trusted publisher on PyPI
   doesn't match exactly. Check the workflow file name, the environment name and the
   repository owner and name.

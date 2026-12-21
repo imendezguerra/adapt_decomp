@@ -34,6 +34,8 @@ ground truth: mean ± standard deviation (median) over the 754 units both versio
 - **Command line**: `adapt-decomp`, with `decompose`, `process_data`, `calibrate_and_process`,
   `optimize_adapt_decomp`, `wandb_sweep` and `data`, which downloads the datasets. The
   environment variable `ADAPT_DECOMP_DEVICE`, when set, overrides the configs' `device`.
+- **Container image**: `ghcr.io/imendezguerra/adapt-decomp`, CPU-only, for amd64 and arm64, with
+  the same wheel as PyPI and pinned dependencies.
 - **Spike-train comparison**: `compare_paired_spikes`, `compare_spikes` and `find_duplicates`.
   The first two return RoA, F1, precision and sensitivity for each pair of units.
 - **Configs and run records saved with results**: calibrations and adaptations carry the configs
