@@ -2,7 +2,7 @@ adapt_sd: true
 adapt_sv: true
 adapt_wh: true
 batch_ms: 100
-centroid_momentum: 0.4
+centroid_momentum: 0.7000000000000001
 ch_map: null
 ch_mask: null
 compute_loss: true
@@ -33,15 +33,15 @@ safety_clip_multiplier_wh: 20.0
 save_params: false
 shrinkage: 0.001
 source_fifo_batches: 2
-source_fifo_from_calib: true
+source_fifo_from_calib: false
 spike_det_exp: 2.0
 spike_height_mult: 3
 spike_min_dist_ms: 10
 spike_prev_weight: 5
 sv_epochs: 1
-sv_learning_rate: 0.00867859826362538
+sv_learning_rate: 0.004249448780487328
 sv_loss_reduction: mean
 sv_tol: 0.0001
-wh_learning_rate: 0.03579428511825074
+wh_learning_rate: 0.029114356109472172
 wh_mode: kl_to_identity
 wh_sv_coupling: false

@@ -1,7 +1,7 @@
 version: v2.0.0
 adapt_decomp: 2.0.0
-commit: 2fee2aed2554efc4985fad0611c4a44e134db7ab
-date: '2026-12-19'
+commit: e384c5752dd82e1cfc09f45b109d38c833b2e606-dirty
+date: '2026-12-21'
 data_doi: 10.5281/zenodo.22882346
 labels:
   fixed: No adaptation
@@ -95,7 +95,6 @@ config:
     base_config: src/adapt_decomp/adaptation/presets/neuromotion.yaml
     overrides:
       lr_mode: fixed
-      source_fifo_from_calib: true
       device: cpu
     param_space: null
     initial_params:

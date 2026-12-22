@@ -33,7 +33,7 @@ safety_clip_multiplier_wh: 20.0
 save_params: false
 shrinkage: 0.001
 source_fifo_batches: 2
-source_fifo_from_calib: true
+source_fifo_from_calib: false
 spike_det_exp: 2.0
 spike_height_mult: 3
 spike_min_dist_ms: 10
