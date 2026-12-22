@@ -1,7 +1,7 @@
 version: v2.0.0
 adapt_decomp: 2.0.0
-commit: e384c5752dd82e1cfc09f45b109d38c833b2e606-dirty
-date: '2026-12-21'
+commit: 4a65096ffeaaaa467992d3734492d21ee52103eb
+date: '2026-12-22'
 data_doi: 10.5281/zenodo.22882346
 labels:
   fixed: No adaptation
