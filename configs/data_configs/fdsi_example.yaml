@@ -1,0 +1,14 @@
+# Pool of recordings (--data_config of adapt-decomp optimize_adapt_decomp and wandb_sweep) on the
+# example recording (adapt-decomp data get fdsi_example-data), with the calibration that
+# adapt-decomp decompose saves. Run from the directory that holds data/.
+
+root: '.'                                   # Paths below are relative to this directory
+loader: 'load_pooled_calib_memory'           # Loading function to use
+preprocess: true                            # Filter the EMG before extension
+
+datasets:
+  - name: triangular-ramp40s                # Dataset name for labelling
+    path_emg: 'data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz'
+    path_calib: 'data/fdsi_example/outputs/cli/calibration.h5'
+    path_gt: 'data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz'   # Optional; omit for no RoA
+    adapt_start: 10240                      # Adapt and score from the calibration's end (5 s at 2048 Hz)

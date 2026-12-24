@@ -1,6 +1,7 @@
 """Functions to preprocess EMG signals"""
 
 from typing import List, Literal, Optional, Tuple
+
 import numpy as np
 from scipy.signal import butter, sosfilt
 
@@ -40,10 +41,15 @@ def _build_sos_stages(
     stages = [butter(filter_order, [highpass, lowpass], fs=fs, btype="band", output="sos")]
     if notch_filter:
         for harmonic in notch_freq * np.arange(1, notch_n_harmonics + 1):
-            stages.append(butter(
-                notch_order, [harmonic - notch_width_hz, harmonic + notch_width_hz],
-                fs=fs, btype="bandstop", output="sos",
-            ))
+            stages.append(
+                butter(
+                    notch_order,
+                    [harmonic - notch_width_hz, harmonic + notch_width_hz],
+                    fs=fs,
+                    btype="bandstop",
+                    output="sos",
+                )
+            )
     return stages
 
 
@@ -63,23 +69,31 @@ def preprocess_emg(
     by CBSS calibration (CBSS._preprocess_emg) and online adaptation (Data.preprocess_emg).
 
     Args:
-        data:              [T, C] EMG array.
-        fs:                Sampling frequency in Hz.
-        highpass, lowpass: Bandpass cutoffs in Hz.
-        filter_order:      Butterworth order for the bandpass stage.
-        notch_filter:      Whether to notch out powerline harmonics.
-        notch_freq:        Fundamental powerline frequency in Hz (50 or 60).
-        notch_width_hz:    Half-bandwidth of each notch in Hz (±notch_width_hz).
-        notch_n_harmonics: Number of harmonics to notch (including the fundamental).
-        notch_order:       Butterworth order for each notch stage.
+        data (np.ndarray): EMG with shape (T, C).
+        fs (float): Sampling frequency in Hz.
+        highpass (float): Bandpass low cutoff in Hz.
+        lowpass (float): Bandpass high cutoff in Hz.
+        filter_order (int): Butterworth order for the bandpass stage.
+        notch_filter (bool): Whether to notch out powerline harmonics.
+        notch_freq (float): Fundamental powerline frequency in Hz (50 or 60).
+        notch_width_hz (float): Half-bandwidth of each notch in Hz (±notch_width_hz).
+        notch_n_harmonics (int): Number of harmonics to notch, including the fundamental.
+        notch_order (int): Butterworth order for each notch stage.
 
     Returns:
-        Filtered array, same shape as input, float32.
+        np.ndarray: Filtered EMG, float32, with the same shape as data.
     """
     out = np.asarray(data, dtype=np.float64)
     sos_stages = _build_sos_stages(
-        fs, highpass, lowpass, filter_order,
-        notch_filter, notch_freq, notch_width_hz, notch_n_harmonics, notch_order,
+        fs,
+        highpass,
+        lowpass,
+        filter_order,
+        notch_filter,
+        notch_freq,
+        notch_width_hz,
+        notch_n_harmonics,
+        notch_order,
     )
     for sos in sos_stages:
         out = sosfilt(sos, out, axis=0)
@@ -122,8 +136,15 @@ def preprocess_emg_stateful(
     """
     out = np.asarray(data, dtype=np.float64)
     sos_stages = _build_sos_stages(
-        fs, highpass, lowpass, filter_order,
-        notch_filter, notch_freq, notch_width_hz, notch_n_harmonics, notch_order,
+        fs,
+        highpass,
+        lowpass,
+        filter_order,
+        notch_filter,
+        notch_freq,
+        notch_width_hz,
+        notch_n_harmonics,
+        notch_order,
     )
     zi_new = []
     for i, sos in enumerate(sos_stages):
@@ -189,8 +210,10 @@ def replace_bad_channels(
         r0, c0 = int(row_idx[0]), int(col_idx[0])
         coords = np.array([[r0, c0]], dtype=int) + offsets  # [8, 2]
         in_bounds = (
-            (coords[:, 0] >= 0) & (coords[:, 0] < n_rows)
-            & (coords[:, 1] >= 0) & (coords[:, 1] < n_cols)
+            (coords[:, 0] >= 0)
+            & (coords[:, 0] < n_rows)
+            & (coords[:, 1] >= 0)
+            & (coords[:, 1] < n_cols)
         )
         coords = coords[in_bounds]
         neigh_ch = ch_map[coords[:, 0], coords[:, 1]]

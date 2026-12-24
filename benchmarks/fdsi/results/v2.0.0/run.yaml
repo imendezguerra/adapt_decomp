@@ -1,0 +1,132 @@
+version: v2.0.0
+adapt_decomp: 2.0.0
+commit: 4a65096ffeaaaa467992d3734492d21ee52103eb
+date: '2026-12-22'
+data_doi: 10.5281/zenodo.22882346
+labels:
+  fixed: No adaptation
+  sv_mean: sv_loss, mean
+  sv_sum: sv_loss, sum
+  pareto_mean: Pareto min-sv, mean
+  pareto_sum: Pareto min-sv, sum
+  roa: RoA (oracle)
+system:
+- os: Windows-11-10.0.26300-SP0
+  cpu:
+    model: Intel64 Family 6 Model 183 Stepping 1, GenuineIntel
+    cores: 24
+    threads: 32
+  gpu:
+  - NVIDIA GeForce RTX 4090, 24564 MiB
+  ram_gb: 63.7
+  device: cpu
+packages:
+- python: 3.12.3
+  h5py: 3.12.1
+  matplotlib: 3.10.0
+  numpy: 1.26.4
+  scipy: 1.15.2
+  seaborn: 0.13.2
+  pandas: 2.2.3
+  scikit-learn: 1.9.0
+  joblib: 1.5.3
+  psutil: 5.9.0
+  pyyaml: 6.0.2
+  torch: 2.7.0+cu118
+  optuna: 4.9.0
+  cmaes: 0.13.0
+  loguru: 0.7.3
+  plotly: 6.9.0
+  tqdm: 4.67.3
+  typer: 0.27.2
+  wandb: 0.19.10
+  swarm-contrastive-decomposition: 0.2.4
+config:
+  version: v2.0.0
+  previous: v1.0.0
+  data_root: data/fdsi_benchmark/data
+  outputs_root: data/fdsi_benchmark/outputs
+  results_root: benchmarks/fdsi/results
+  grid:
+    subjects:
+    - sub-01
+    - sub-02
+    - sub-03
+    - sub-04
+    - sub-05
+    conditions:
+    - staircase
+    - triangular-ramp40s
+    - triangular-ramp20s
+    - triangular-ramp10s
+    - triangular-ramp5s
+    snr_levels:
+    - 30
+    - 25
+    - 20
+    - 15
+    fs: 2048
+    cal_duration_s: 5.0
+    iso_duration_s: 5.0
+    tol_spike_ms: 2.0
+  calibration:
+    method: cbss
+    calib_config:
+      fs: 2048
+      ext_fact: 10
+      random_seed: 42
+      save_emg: true
+      device: cpu
+    method_config:
+      cbss:
+        sil_th: 0.9
+        ica_iter: 300
+        search_iter: 300
+      scd: {}
+    supervised_roa_th: 0.9
+  pool:
+    subject: sub-01
+    snr: 30
+    conditions:
+    - triangular-ramp40s
+    - triangular-ramp10s
+    - triangular-ramp5s
+  search:
+    base_config: src/adapt_decomp/adaptation/presets/neuromotion.yaml
+    overrides:
+      lr_mode: fixed
+      device: cpu
+    param_space: null
+    initial_params:
+    - src/adapt_decomp/adaptation/presets/neuromotion.yaml
+    n_trials: 100
+    n_jobs: 1
+    n_cores: null
+    random_seed: 42
+    unit_selection: null
+    compute_roa: true
+  searches:
+    sv_mean:
+      objectives:
+      - sv_loss
+      sv_loss_reduction: mean
+    sv_sum:
+      objectives:
+      - sv_loss
+      sv_loss_reduction: sum
+    pareto_mean:
+      objectives:
+      - wh_loss
+      - sv_loss
+      selection: min_sv_loss
+      sv_loss_reduction: mean
+    pareto_sum:
+      objectives:
+      - wh_loss
+      - sv_loss
+      selection: min_sv_loss
+      sv_loss_reduction: sum
+    roa:
+      objectives:
+      - roa
+  fixed_config: src/adapt_decomp/adaptation/presets/fixed.yaml

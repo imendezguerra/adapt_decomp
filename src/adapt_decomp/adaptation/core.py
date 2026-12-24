@@ -3,7 +3,8 @@
 import time
 import warnings
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any, Literal, Optional, Tuple, Union
 
 import numpy as np
@@ -11,20 +12,19 @@ import torch
 from torch.utils.data import DataLoader
 
 from adapt_decomp.adaptation.config import AdaptConfig
-from adapt_decomp.adaptation.data_structures import AdaptationResult, Data, Decomposition, RawData
+from adapt_decomp.adaptation.data_structures import AdaptationResult, AdaptState, Data, RawData
 from adapt_decomp.adaptation.io import H5ParamsBatchWriter
 from adapt_decomp.adaptation.ops import (
-    clip_global_delta,
-    find_peaks_multisource,
     classify_peaks_from_adaptive_centroids,
-    update_centroids_from_peaks,
+    clip_global_delta,
     compute_contrast_error,
-    update_sv_spike_gated,
+    find_peaks_multisource,
     gate_spikes_by_iqr,
+    update_centroids_from_peaks,
+    update_sv_spike_gated,
 )
 from adapt_decomp.cbss.config import CBSSConfig
-from adapt_decomp.cbss.core import CBSS
-from adapt_decomp.cbss.data_structure import CBSSResult
+from adapt_decomp.decomposition import Decomposition, DecompositionConfig, DecompositionResult
 from adapt_decomp.preprocessing import (
     extend_data,
     filter_kwargs,
@@ -32,6 +32,8 @@ from adapt_decomp.preprocessing import (
     select_channels,
     validate_channel_selection,
 )
+from adapt_decomp.utils.provenance import get_run_record
+from adapt_decomp.utils.utils import resolve_config
 
 
 class AdaptDecomp:
@@ -44,32 +46,41 @@ class AdaptDecomp:
     @classmethod
     def from_calibration(
         cls,
-        calibration: CBSSResult,
-        cbss_config: CBSSConfig,
+        calibration: DecompositionResult,
+        calib_config: Optional[DecompositionConfig] = None,
         adapt_config: Optional[AdaptConfig] = None,
         save_path: Optional[str] = None,
+        *,
+        cbss_config: Optional[DecompositionConfig] = None,
     ) -> "AdaptDecomp":
-        """Build AdaptDecomp from a CBSSResult. Call process_data(emg, ...) next.
+        """Build AdaptDecomp from a DecompositionResult. Call process_data(emg, ...) next.
 
         Args:
-            calibration (CBSSResult): Calibration result from
+            calibration (DecompositionResult): Calibration result from
                 calibrate_and_process(). calibration.emg must be set
                 (guaranteed there, which forces save_emg=True).
-            cbss_config (CBSSConfig): The CBSSConfig that produced
-                calibration. Treated as ground truth for every field it
-                shares with AdaptConfig (ext_fact, ext_mode, spike_det_exp,
-                and the preprocessing/filter fields); see Notes.
+            calib_config (Optional[DecompositionConfig], optional): The config
+                (CBSSConfig, SCDConfig, ...) that produced calibration, only
+                needed when calibration.config is None (e.g. a legacy file);
+                calibration.config wins when both
+                are set, warning if they differ. Treated as ground truth for
+                every field it shares with AdaptConfig (ext_fact, ext_mode,
+                spike_det_exp, and the preprocessing/filter fields); see
+                Notes. Defaults to None.
             adapt_config (Optional[AdaptConfig], optional): Online adaptation
                 configuration. Defaults to None, which builds an AdaptConfig
-                seeded entirely from cbss_config's shared fields.
+                seeded entirely from calib_config's shared fields.
             save_path (Optional[str], optional): Path to save per-batch
                 parameters during process_data(), used when
                 adapt_config.save_params is True. Defaults to None.
+            cbss_config (Optional[DecompositionConfig], optional): Deprecated
+                alias of calib_config. Defaults to None.
 
         Raises:
-            TypeError: If calibration is not a CBSSResult.
-            ValueError: If calibration.emg is None, or if
-                cbss_config.ext_fact does not match calibration.ext_fact
+            TypeError: If calibration is not a DecompositionResult.
+            ValueError: If calibration.emg is None, if neither
+                calibration.config nor calib_config is set, or if
+                calib_config.ext_fact does not match calibration.ext_fact
                 (they must come from the same calibration run).
 
         Returns:
@@ -80,33 +91,37 @@ class AdaptDecomp:
             calibration.gt_matched_indices (if present) is stored on the
             instance and propagated through _format_outputs().
             calibration.pca_components/pca_mean (set when
-            CBSSConfig.n_components was used) are threaded through to
-            Decomposition; see Decomposition._apply_pca.
-            When adapt_config disagrees with cbss_config on any of
-            _SHARED_CBSS_ADAPT_FIELDS, cbss_config wins and a single
+            DecompositionConfig.n_components was used) are threaded through to
+            AdaptState; see AdaptState._apply_pca.
+            When adapt_config disagrees with calib_config on any of
+            _SHARED_CALIB_ADAPT_FIELDS, calib_config wins and a single
             UserWarning lists what changed; see reconcile_with_calib_config.
         """
-        if not isinstance(calibration, CBSSResult):
-            raise TypeError(
-                f"calibration must be a CBSSResult, got {type(calibration)}"
-            )
+        calib_config = _renamed_kwarg(calib_config, cbss_config)
+        if not isinstance(calibration, DecompositionResult):
+            raise TypeError(f"calibration must be a DecompositionResult, got {type(calibration)}")
         if calibration.emg is None:
             raise ValueError(
                 "calibration.emg is None. Use calibrate_and_process() which sets save_emg=True."
             )
-        if cbss_config.ext_fact != calibration.ext_fact:
+        calib_config = resolve_config(calibration.config, calib_config)
+        if calib_config is None:
             raise ValueError(
-                f"cbss_config.ext_fact={cbss_config.ext_fact} does not match "
+                "calibration has no embedded config (e.g. a legacy file); pass calib_config."
+            )
+        if calib_config.ext_fact != calibration.ext_fact:
+            raise ValueError(
+                f"calib_config.ext_fact={calib_config.ext_fact} does not match "
                 f"calibration.ext_fact={calibration.ext_fact}; these must come from "
                 "the same calibration run."
             )
         if adapt_config is None:
             adapt_config = AdaptConfig(
-                **{field: getattr(cbss_config, field) for field in _SHARED_CBSS_ADAPT_FIELDS}
+                **{field: getattr(calib_config, field) for field in _SHARED_CALIB_ADAPT_FIELDS}
             )
         else:
             adapt_config = reconcile_with_calib_config(
-                adapt_config, SharedCalibFields.from_cbss_config(cbss_config)
+                adapt_config, SharedCalibFields.from_config(calib_config)
             )
 
         tensors = calibration.to_adapt_tensors()
@@ -125,6 +140,8 @@ class AdaptDecomp:
             pca_mean=tensors["pca_mean"],
         )
         instance.gt_matched_indices = calibration.gt_matched_indices  # None if unsupervised
+        instance.calibration = calibration  # applied before adapt_start in process_data()
+        instance.calib_config = calib_config
         return instance
 
     @classmethod
@@ -133,30 +150,35 @@ class AdaptDecomp:
         emg: Union[torch.Tensor, np.ndarray],
         timestamps: Union[torch.Tensor, np.ndarray],
         calib_indices: Union[slice, np.ndarray],
-        cbss_config: Optional[CBSSConfig] = None,
+        calib_config: Optional[DecompositionConfig] = None,
         adapt_config: Optional[AdaptConfig] = None,
         preprocess: bool = True,
         processing_mode: Literal["offline", "online"] = "offline",
         save_path: Optional[str] = None,
-    ) -> Tuple[AdaptationResult, CBSSResult]:
-        """Run CBSS on emg[calib_indices] and run AdaptDecomp over the entire emg.
+        adapt_start: Union[int, Literal["calib_end"]] = "calib_end",
+        adapt_end: Optional[int] = None,
+        *,
+        cbss_config: Optional[DecompositionConfig] = None,
+    ) -> Tuple[AdaptationResult, DecompositionResult]:
+        """Calibrate on emg[calib_indices], then adapt emg[adapt_start:adapt_end].
 
         Args:
             emg (Union[torch.Tensor, np.ndarray]): Full EMG recording, with
                 shape (samples, channels). emg[calib_indices] is used for
-                calibration; the full array is used for online adaptation.
+                calibration; the rest for online adaptation.
             timestamps (Union[torch.Tensor, np.ndarray]): Sample times in
                 seconds, with shape (samples,).
             calib_indices (Union[slice, np.ndarray]): Which samples to use
                 for calibration: a slice, an integer index array, or a
                 boolean mask.
-            cbss_config (Optional[CBSSConfig], optional): CBSS configuration.
+            calib_config (Optional[DecompositionConfig], optional): Calibration
+                config; its type picks the method (CBSSConfig, SCDConfig, ...).
                 Defaults to CBSSConfig(). save_emg is forced to True
                 regardless. Set selection/selection_kwargs on this to filter
-                units (see CBSSConfig.selection).
+                units (see DecompositionConfig.selection).
             adapt_config (Optional[AdaptConfig], optional): Online adaptation
                 configuration. Defaults to None, which builds an AdaptConfig
-                seeded entirely from cbss_config's shared fields; see
+                seeded entirely from calib_config's shared fields; see
                 from_calibration.
             preprocess (bool, optional): Forwarded to init_data(). Defaults
                 to True.
@@ -166,18 +188,33 @@ class AdaptDecomp:
             save_path (Optional[str], optional): Path to save per-batch
                 parameters during process_data(), used when
                 adapt_config.save_params is True. Defaults to None.
+            adapt_start (Union[int, Literal["calib_end"]], optional): First
+                adapted sample, before, inside or after the calibration
+                window; see process_data(). "calib_end" is the end b of the
+                calibration window [a, b), which must then be contiguous. 0
+                adapts emg from its first sample. Defaults to "calib_end".
+            adapt_end (Optional[int], optional): One past the last adapted
+                sample. Defaults to None, the end of emg.
+            cbss_config (Optional[DecompositionConfig], optional): Deprecated
+                alias of calib_config. Defaults to None.
 
         Raises:
-            ValueError: If emg/timestamps are malformed, the calibration
-                window is too short, CBSS finds no units, or
-                cbss_config.selection is set and keeps no units (see
-                CBSS.decompose()).
+            ValueError: If emg/timestamps are malformed, adapt_start is
+                unknown (see also process_data()), the calibration window is
+                too short or, with adapt_start="calib_end", not contiguous,
+                calibration finds no units, or calib_config.selection is set
+                and keeps no units (see Decomposition.decompose()).
 
         Returns:
-            Tuple[AdaptationResult, CBSSResult]: outputs, this run's typed
-            result; calibration, the CBSSResult CBSS produced on the
-            calibration window.
+            Tuple[AdaptationResult, DecompositionResult]: outputs, this run's typed
+            result, with spikes and sources over emg[:adapt_end] (the
+            calibration applied before adapt_start) and the per-batch arrays
+            and loss totals of the adapted samples only;
+            calibration, the DecompositionResult produced on the calibration
+            window.
         """
+
+        calib_config = _renamed_kwarg(calib_config, cbss_config)
 
         # Format data
         emg_np = _to_numpy(emg)
@@ -196,28 +233,61 @@ class AdaptDecomp:
 
         if emg_calib.shape[0] < 2:
             raise ValueError(
-                f"Calibration window has only {emg_calib.shape[0]} samples — too short for CBSS."
+                f"Calibration window has only {emg_calib.shape[0]} samples — too short to calibrate."
             )
+        if adapt_start == "calib_end":
+            adapt_start = _calib_bounds(calib_indices, emg_np.shape[0])[1]
+        elif isinstance(adapt_start, str):
+            raise ValueError(
+                f"Unknown adapt_start: {adapt_start!r}. Expected 'calib_end' or a sample index."
+            )
+        _check_adapt_window(adapt_start, adapt_end, emg_np.shape[0])
 
         # Set config
-        cbss_config = copy(cbss_config) if cbss_config is not None else CBSSConfig()
-        cbss_config.save_emg = True  # required for from_calibration()
+        calib_config = copy(calib_config) if calib_config is not None else CBSSConfig()
+        calib_config.save_emg = True  # required for from_calibration()
 
-        # Run CBSS decomposition on the calibration window
-        calibration = CBSS(cbss_config).decompose(emg_calib, ts_calib)
+        # Calibrate on the calibration window
+        calibration = Decomposition.from_config(calib_config).decompose(emg_calib, ts_calib)
 
         if calibration.sources.shape[1] == 0:
             raise ValueError(
-                "CBSS found no motor units in the calibration window. "
-                "Try relaxing sil_th or increasing search_iter and ica_iter in CBSSConfig."
+                f"{type(calib_config).__name__} found no motor units in the calibration "
+                "window. Relax its acceptance thresholds or search longer."
             )
 
-        # Build the model, then run adaptation over the full recording.
+        # Build the model
         instance = cls.from_calibration(
-            calibration, cbss_config=cbss_config, adapt_config=adapt_config, save_path=save_path,
+            calibration,
+            calib_config=calib_config,
+            adapt_config=adapt_config,
+            save_path=save_path,
         )
-        outputs = instance.process_data(emg, preprocess=preprocess, processing_mode=processing_mode)
+
+        # Adapt from adapt_start, with the calibration applied before it
+        outputs = instance.process_data(
+            emg_np,
+            preprocess=preprocess,
+            processing_mode=processing_mode,
+            adapt_start=adapt_start,
+            adapt_end=adapt_end,
+        )
         return outputs, calibration
+
+    @property
+    def decomp(self) -> AdaptState:
+        """Deprecated alias of state."""
+        warnings.warn(
+            "AdaptDecomp.decomp is deprecated; use AdaptDecomp.state.", FutureWarning, stacklevel=2
+        )
+        return self.state
+
+    @decomp.setter
+    def decomp(self, value: AdaptState) -> None:
+        warnings.warn(
+            "AdaptDecomp.decomp is deprecated; use AdaptDecomp.state.", FutureWarning, stacklevel=2
+        )
+        self.state = value
 
     def __init__(
         self,
@@ -280,7 +350,8 @@ class AdaptDecomp:
             warnings.warn(
                 "'ipts_calib' is deprecated and will be removed in a future "
                 "version; use 'sources_calib' instead.",
-                FutureWarning, stacklevel=2,
+                FutureWarning,
+                stacklevel=2,
             )
             if sources_calib is None:
                 sources_calib = ipts_calib
@@ -302,10 +373,16 @@ class AdaptDecomp:
                 self.config.device = "cpu"
 
         # Build decomposition object
-        self.decomp = Decomposition(
-            whitening, sep_vectors, base_centr, spikes_centr,
-            emg_calib, spikes_calib, config=self.config,
-            pca_components=pca_components, pca_mean=pca_mean,
+        self.state = AdaptState(
+            whitening,
+            sep_vectors,
+            base_centr,
+            spikes_centr,
+            emg_calib,
+            spikes_calib,
+            config=self.config,
+            pca_components=pca_components,
+            pca_mean=pca_mean,
             sources_calib=sources_calib,
         )
         self.save_path = save_path
@@ -317,7 +394,7 @@ class AdaptDecomp:
         # directly right after construction (full-online mode: no
         # process_data()/init_data() call at all); process_data() resets
         # these again at the start of its own run.
-        self._init_outputs(units=self.decomp.sep_vectors.shape[0])
+        self._init_outputs(units=self.state.sep_vectors.shape[0])
         self._init_losses()
         self._init_exe_time()
 
@@ -333,7 +410,8 @@ class AdaptDecomp:
                 "instead. emg passed here is only used if .run() is called "
                 "afterward (equivalent to process_data(emg, "
                 "processing_mode='offline')).",
-                FutureWarning, stacklevel=2,
+                FutureWarning,
+                stacklevel=2,
             )
 
     def init_data(
@@ -380,64 +458,92 @@ class AdaptDecomp:
         emg: Union[torch.Tensor, np.ndarray],
         preprocess: bool = True,
         processing_mode: Literal["offline", "online"] = "offline",
+        adapt_start: int = 0,
+        adapt_end: Optional[int] = None,
     ) -> AdaptationResult:
-        """Run the full online decomposition over emg, batch by batch.
+        """Adapt emg[adapt_start:adapt_end], batch by batch.
 
-        Always calls init_data(emg, preprocess, processing_mode) first;
-        this is the one place emg ever enters an AdaptDecomp (besides
-        run()'s deprecated v1-compatible path).
+        Always calls init_data() on the adapted samples first; this is the
+        one place emg ever enters an AdaptDecomp (besides run()'s deprecated
+        v1-compatible path).
+
+        The whitening and source FIFOs start with the calibration's last
+        samples and sources. With adapt_start > 0, the calibration applied
+        over emg[:adapt_start] (Decomposition.apply) refills them with the
+        samples just before the start, and its spikes and sources fill
+        [0, adapt_start) of the result. In "online" mode the filter and
+        centring state still start at adapt_start.
 
         Args:
-            emg (Union[torch.Tensor, np.ndarray]): Online EMG to decompose,
-                with shape (samples, channels).
-            preprocess (bool, optional): Forwarded to init_data(). Defaults
+            emg (Union[torch.Tensor, np.ndarray]): EMG with shape (samples,
+                channels), e.g. a whole recording.
+            preprocess (bool, optional): Forwarded to init_data(); also
+                whether the calibration filters emg[:adapt_start]. Defaults
                 to True.
             processing_mode (Literal["offline", "online"], optional):
                 Forwarded to init_data(); see its docstring/the class
                 docstring's mode table. Defaults to "offline".
+            adapt_start (int, optional): First adapted sample. Defaults to 0.
+            adapt_end (Optional[int], optional): One past the last adapted
+                sample. Defaults to None, the end of emg.
 
         Raises:
-            ValueError: If config.save_params is True with save_path unset.
+            ValueError: If config.save_params is True with save_path unset,
+                [adapt_start, adapt_end) selects no samples of emg, or
+                adapt_start is above 0 but below state.seed_samples.
 
         Returns:
-            AdaptationResult: This run's typed output.
+            AdaptationResult: This run's typed output, with spikes and
+            sources over emg[:adapt_end] and the per-batch arrays and loss
+            totals of the adapted samples only.
         """
-        self.init_data(emg, preprocess, processing_mode)
-
         if self.config.save_params and self.save_path is None:
             raise ValueError("config.save_params=True requires save_path to be set.")
+        n_samples = _check_adapt_window(adapt_start, adapt_end, emg.shape[0])
 
+        started = datetime.now(timezone.utc)
+        emg = emg[:n_samples]
+        head = None
+        if adapt_start > 0:
+            # Refill the FIFOs with the calibration applied before the start
+            config = replace(self.calib_config, preprocess_emg=preprocess)
+            head = Decomposition.from_config(config).apply(emg[:adapt_start], self.calibration)
+            self.state.seed_fifos(torch.as_tensor(head.emg), torch.as_tensor(head.sources))
+            emg = emg[adapt_start:]
+        self.init_data(emg, preprocess, processing_mode)
         dataset = DataLoader(
             self.data, batch_size=self.config.batch_size, shuffle=False, drop_last=False
         )
 
-        self._init_outputs(units=self.decomp.sep_vectors.shape[0])
+        self._init_outputs(units=self.state.sep_vectors.shape[0])
         self._init_losses()
         self._init_exe_time()
 
         if self.config.debug:
             self.diagnostics.clear()
 
-        if self.config.save_params and self.save_path is not None:
+        if self.config.save_params:
             self.saver = H5ParamsBatchWriter(
                 path=self.save_path,
-                wh_shape=self.decomp.whitening.shape,
-                sv_shape=self.decomp.sep_vectors.shape,
-                sd_shape=self.decomp.spikes_centr.shape,
+                wh_shape=self.state.whitening.shape,
+                sv_shape=self.state.sep_vectors.shape,
+                sd_shape=self.state.spikes_centr.shape,
                 batches=len(dataset),
                 dtype="float32",
             )
 
-        for batch_idx, (emg_batch, _) in enumerate(dataset):
+        for batch_idx, (emg_batch, *_) in enumerate(dataset):
             i_t = torch.tensor(batch_idx, device=self.config.device)
 
             if self.config.save_params:
-                self.saver._append({
-                    "whitening": self.decomp.whitening.cpu().numpy(),
-                    "sep_vectors": self.decomp.sep_vectors.cpu().numpy(),
-                    "base_centr": self.decomp.base_centr.cpu().numpy(),
-                    "spikes_centr": self.decomp.spikes_centr.cpu().numpy(),
-                })
+                self.saver._append(
+                    {
+                        "whitening": self.state.whitening.cpu().numpy(),
+                        "sep_vectors": self.state.sep_vectors.cpu().numpy(),
+                        "base_centr": self.state.base_centr.cpu().numpy(),
+                        "spikes_centr": self.state.spikes_centr.cpu().numpy(),
+                    }
+                )
 
             spikes, sources = self.process_batch(emg_batch, i_t)
             self._spikes_accum.append(spikes)
@@ -448,8 +554,14 @@ class AdaptDecomp:
             self.wh_loss_total, self.sv_loss_total, self.total_loss = self._compute_losses()
 
         outputs = self._format_outputs()
+        if head is not None:
+            outputs.prepend_calibration(head)
+        outputs.run = get_run_record(
+            "adaptation", started, self.config.device, (n_samples, emg.shape[1])
+        )
+        outputs.run["input"].update(adapt_start=adapt_start, adapt_end=n_samples)
         if self.config.save_params:
-            self.saver._save(outputs.to_dict())
+            self.saver._save(outputs.to_dict(), outputs.to_attrs())
         return outputs
 
     def run(self) -> AdaptationResult:
@@ -471,7 +583,8 @@ class AdaptDecomp:
         warnings.warn(
             "AdaptDecomp.run() is deprecated and will be removed in a "
             "future version; use process_data(emg, ...) instead.",
-            FutureWarning, stacklevel=2,
+            FutureWarning,
+            stacklevel=2,
         )
         return self.process_data(self._emg_raw, processing_mode="offline")
 
@@ -534,7 +647,7 @@ class AdaptDecomp:
         self._apply_wh_sv_coupling(coupling_matrix)
 
         # Estimate sources
-        sources = Z @ self.decomp.sep_vectors.T  # [N, M]
+        sources = Z @ self.state.sep_vectors.T  # [N, M]
 
         # Spike detection
         spike_mask, peak_mask = self._detect_spikes(sources, N)
@@ -542,8 +655,10 @@ class AdaptDecomp:
         # Remove outlier spikes from separation vector and centroid updates
         if self.config.adapt_sd or self.config.adapt_sv:
             trusted_spike_mask = gate_spikes_by_iqr(
-                sources, spike_mask,
-                self.decomp.Q75_cal, self.decomp.IQR_cal,
+                sources,
+                spike_mask,
+                self.state.Q75_cal,
+                self.state.IQR_cal,
                 gate_factor=3.0,
                 peak_power=self.config.spike_det_exp,
                 use_abs_for_detection=True,
@@ -563,10 +678,13 @@ class AdaptDecomp:
 
         # --- Pad back to N_called rows ---
         spikes_out = torch.zeros(
-            N_called, self.decomp.sep_vectors.shape[0], dtype=torch.int32, device=self.config.device
+            N_called, self.state.sep_vectors.shape[0], dtype=torch.int32, device=self.config.device
         )
         sources_out = torch.zeros(
-            N_called, self.decomp.sep_vectors.shape[0], dtype=torch.float32, device=self.config.device
+            N_called,
+            self.state.sep_vectors.shape[0],
+            dtype=torch.float32,
+            device=self.config.device,
         )
         spikes_out[pad_offset:] = spike_mask.to(torch.int32)
         sources_out[pad_offset:] = sources
@@ -592,18 +710,20 @@ class AdaptDecomp:
                 config.ch_map unset, or config.ch_mask's length disagrees
                 with emg_batch's raw channel count.
         """
-        if self.decomp.zi is None:
+        if self.state.zi is None:
             # Only checkable once the raw channel count is known, on the
             # first batch; later batches can't change it mid-run.
             validate_channel_selection(
-                self.config.ch_mask, self.config.ch_map,
-                self.config.replace_bad_channels, emg_batch.shape[1],
+                self.config.ch_mask,
+                self.config.ch_map,
+                self.config.replace_bad_channels,
+                emg_batch.shape[1],
             )
 
         emg_np, zi_new = preprocess_emg_stateful(
-            emg_batch.cpu().numpy(), self.config.fs, zi=self.decomp.zi, **filter_kwargs(self.config)
+            emg_batch.cpu().numpy(), self.config.fs, zi=self.state.zi, **filter_kwargs(self.config)
         )
-        self.decomp.zi = zi_new
+        self.state.zi = zi_new
 
         emg_np = select_channels(
             emg_np, self.config.ch_mask, self.config.ch_map, self.config.replace_bad_channels
@@ -627,24 +747,25 @@ class AdaptDecomp:
             output with.
         """
         ext_fact = self.config.ext_fact
-        if self.decomp.ext_fifo is not None:
-            window = torch.cat([self.decomp.ext_fifo, emg_batch], dim=0)
+        if self.state.ext_fifo is not None:
+            window = torch.cat([self.state.ext_fifo, emg_batch], dim=0)
         else:
             window = emg_batch
 
         batch_mean = emg_batch.mean(0, keepdim=True)
-        self.decomp.ema_mean_online = (
-            batch_mean.detach() if self.decomp.ema_mean_online is None
+        self.state.ema_mean_online = (
+            batch_mean.detach()
+            if self.state.ema_mean_online is None
             else (
-                self.config.ema_alpha * self.decomp.ema_mean_online
+                self.config.ema_alpha * self.state.ema_mean_online
                 + (1 - self.config.ema_alpha) * batch_mean
             ).detach()
         )
-        window = window - self.decomp.ema_mean_online
+        window = window - self.state.ema_mean_online
 
         window_ext = extend_data(window, ext_fact, ext_mode=self.config.ext_mode)
 
-        if self.decomp.ext_fifo is None:
+        if self.state.ext_fifo is None:
             # First call: no prior context, so the leading ext_fact rows
             # genuinely lack history and must be zero-padded by the caller.
             pad_offset = ext_fact
@@ -655,7 +776,7 @@ class AdaptDecomp:
             pad_offset = 0
         window_ext = window_ext[ext_fact:]
 
-        self.decomp.ext_fifo = emg_batch[-ext_fact:]
+        self.state.ext_fifo = emg_batch[-ext_fact:]
         return window_ext, pad_offset
 
     # ------------------------------------------------------------------
@@ -688,12 +809,11 @@ class AdaptDecomp:
         """
 
         # Apply the precomputed PCA transform if provided
-        X = self.decomp._apply_pca(X)
+        X = self.state._apply_pca(X)
 
         # Only run if adapt_wh or compute_loss is True
         coupling_matrix = None
         if self.config.adapt_wh or self.config.compute_loss:
-
             # Compute the whitened covariance Rz for this batch (from the FIFO)
             Rz = self._compute_wh_covariance(X)
 
@@ -711,7 +831,7 @@ class AdaptDecomp:
                 if self.config.debug:
                     idx = batch_idx.item() if hasattr(batch_idx, "item") else batch_idx
                     self.diagnostics.setdefault(idx, {})["wh_skip_invalid_slogdet"] = True
-                return X @ self.decomp.whitening.T, None
+                return X @ self.state.whitening.T, None
             K_online, e_wh, direction = self._compute_kl_error(Rz, logdet)
 
             # If Rz is positive definite, log the actual error
@@ -726,19 +846,21 @@ class AdaptDecomp:
                 if self.config.debug:
                     idx = batch_idx.item() if hasattr(batch_idx, "item") else batch_idx
                     d = self.diagnostics.setdefault(idx, {})
-                    d.update({
-                        "K":                K_online.item(),
-                        "K_cal":            self.decomp.kl_div_calib_mean.item(),
-                        "whitening_error":  e_wh.item(),
-                        "delta_wh_norm":     wh_diag["delta_wh_norm"],
-                        "delta_wh_raw_norm": wh_diag["delta_wh_raw_norm"],
-                        "Rz_trace":         Rz.trace().item(),
-                        "Rz_logdet":        logdet.item(),
-                        "wh_norm":           torch.linalg.norm(self.decomp.whitening).item(),
-                    })
+                    d.update(
+                        {
+                            "K": K_online.item(),
+                            "K_cal": self.state.kl_div_calib_mean.item(),
+                            "whitening_error": e_wh.item(),
+                            "delta_wh_norm": wh_diag["delta_wh_norm"],
+                            "delta_wh_raw_norm": wh_diag["delta_wh_raw_norm"],
+                            "Rz_trace": Rz.trace().item(),
+                            "Rz_logdet": logdet.item(),
+                            "wh_norm": torch.linalg.norm(self.state.whitening).item(),
+                        }
+                    )
 
         # Return whitened data and wh-sv coupling update (init to None)
-        return X @ self.decomp.whitening.T, coupling_matrix
+        return X @ self.state.whitening.T, coupling_matrix
 
     @torch.no_grad()
     def _compute_wh_covariance(self, X: torch.Tensor) -> torch.Tensor:
@@ -751,8 +873,8 @@ class AdaptDecomp:
         Returns:
             torch.Tensor: Regularised whitened covariance Rz, with shape (n, n).
         """
-        self.decomp._update_fifo_cov(X)
-        return self.decomp._compute_Rz_from_fifo()
+        self.state._update_fifo_cov(X)
+        return self.state._compute_Rz_from_fifo()
 
     @torch.no_grad()
     def _compute_kl_error(
@@ -778,20 +900,20 @@ class AdaptDecomp:
         """
 
         if self.config.wh_mode == "kl_to_identity":
-            K_online = 0.5 * (Rz.trace() - logdet - self.decomp.n)
-            K_ref    = self.decomp.kl_div_calib_mean
-            e_wh_raw  = K_online - K_ref
-            direction = Rz - self.decomp.I
+            K_online = 0.5 * (Rz.trace() - logdet - self.state.n)
+            K_ref = self.state.kl_div_calib_mean
+            e_wh_raw = K_online - K_ref
+            direction = Rz - self.state.I
         else:  # kl_to_cal
-            A         = self.decomp.Rz_cal_inv @ Rz
-            logdet_A  = logdet - self.decomp.logdet_cal
-            K_online  = 0.5 * (A.trace() - logdet_A - self.decomp.n)
-            K_ref     = self.decomp.kl_div_calib_mean
-            e_wh_raw   = K_online - K_ref
-            direction = A.T - self.decomp.I   # exact steepest direction, not A - I; see Notes above
+            A = self.state.Rz_cal_inv @ Rz
+            logdet_A = logdet - self.state.logdet_cal
+            K_online = 0.5 * (A.trace() - logdet_A - self.state.n)
+            K_ref = self.state.kl_div_calib_mean
+            e_wh_raw = K_online - K_ref
+            direction = A.T - self.state.I  # exact steepest direction, not A - I; see Notes above
 
         # Z-score the whitening error so eta_wh is scale-free across contractions.
-        sigma_K = getattr(self.decomp, "kl_div_calib_std", None)
+        sigma_K = getattr(self.state, "kl_div_calib_std", None)
         e_wh = e_wh_raw / sigma_K.clamp_min(self.config.eps) if sigma_K is not None else e_wh_raw
         return K_online, e_wh, direction
 
@@ -823,33 +945,41 @@ class AdaptDecomp:
         """
 
         # Compute the direction of the whitening update
-        if self.config.lr_mode == "fixed": # Fixed learning rate
+        if self.config.lr_mode == "fixed":  # Fixed learning rate
             dir_coeff = -self.config.wh_learning_rate * direction
 
-        else: # Relative error
-
+        else:  # Relative error
             # Compute the norm of the whitening and update (via exponential moving average) for scaling
-            M_wh = direction @ self.decomp.whitening
+            M_wh = direction @ self.state.whitening
             M_wh_norm = torch.linalg.norm(M_wh)
-            self.decomp.ema_dirnorm_wh = (
-                M_wh_norm.detach() if self.decomp.ema_dirnorm_wh is None
-                else (self.config.ema_alpha * self.decomp.ema_dirnorm_wh + (1 - self.config.ema_alpha) * M_wh_norm).detach()
+            self.state.ema_dirnorm_wh = (
+                M_wh_norm.detach()
+                if self.state.ema_dirnorm_wh is None
+                else (
+                    self.config.ema_alpha * self.state.ema_dirnorm_wh
+                    + (1 - self.config.ema_alpha) * M_wh_norm
+                ).detach()
             )
-            wh_norm = torch.linalg.norm(self.decomp.whitening)
+            wh_norm = torch.linalg.norm(self.state.whitening)
 
             # Compute the direction of the whitening update using the relative error and the scaling
             dir_coeff = (
-                -self.config.wh_learning_rate * wh_norm * e_wh
-                / (self.decomp.ema_dirnorm_wh + self.config.eps) * direction
+                -self.config.wh_learning_rate
+                * wh_norm
+                * e_wh
+                / (self.state.ema_dirnorm_wh + self.config.eps)
+                * direction
             )
 
         # Clip whitening update within tolerance region
-        delta_wh_target = dir_coeff @ self.decomp.whitening
+        delta_wh_target = dir_coeff @ self.state.whitening
         eff_max_rel_delta_wh = self.config.safety_clip_multiplier_wh * self.config.wh_learning_rate
-        delta_wh = clip_global_delta(delta_wh_target, self.decomp.whitening, eff_max_rel_delta_wh, self.config.eps)
+        delta_wh = clip_global_delta(
+            delta_wh_target, self.state.whitening, eff_max_rel_delta_wh, self.config.eps
+        )
 
         # Update whitening
-        self.decomp.whitening = self.decomp.whitening + delta_wh
+        self.state.whitening = self.state.whitening + delta_wh
 
         coupling_matrix = None
         if self.config.wh_sv_coupling:
@@ -891,25 +1021,23 @@ class AdaptDecomp:
             return
 
         # Get coupling delta
-        delta_sv_coupling = self.decomp.sep_vectors @ coupling_matrix
+        delta_sv_coupling = self.state.sep_vectors @ coupling_matrix
 
         # Clip coupling delta
         eff_max_rel_delta_sv = self.config.safety_clip_multiplier_sv * self.config.sv_learning_rate
         delta_sv_coupling = clip_global_delta(
-            delta_sv_coupling, self.decomp.sep_vectors, eff_max_rel_delta_sv, self.config.eps
+            delta_sv_coupling, self.state.sep_vectors, eff_max_rel_delta_sv, self.config.eps
         )
 
         # Update separation vectors
-        self.decomp.sep_vectors = self.decomp.sep_vectors + delta_sv_coupling
+        self.state.sep_vectors = self.state.sep_vectors + delta_sv_coupling
 
     # ------------------------------------------------------------------
     # Spike detection (edge-aware via source FIFO)
     # ------------------------------------------------------------------
 
     @torch.no_grad()
-    def _detect_spikes(
-        self, sources: torch.Tensor, N: int
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _detect_spikes(self, sources: torch.Tensor, N: int) -> Tuple[torch.Tensor, torch.Tensor]:
         """Detect spikes via vectorised NMS on the source FIFO plus the current batch.
 
         Prepending the source FIFO gives spikes at the left edge of the
@@ -926,8 +1054,8 @@ class AdaptDecomp:
         """
 
         # Append new sources to previous batch to avoid missing spikes at the edges
-        if self.decomp.source_fifo is not None:
-            sources_full = torch.cat([self.decomp.source_fifo, sources], dim=0)
+        if self.state.source_fifo is not None:
+            sources_full = torch.cat([self.state.source_fifo, sources], dim=0)
         else:
             sources_full = sources
 
@@ -941,8 +1069,10 @@ class AdaptDecomp:
 
         # Get spikes form all soures
         spike_mask_full = classify_peaks_from_adaptive_centroids(
-            sources_det_full, peak_mask_full,
-            self.decomp.spikes_centr, self.decomp.base_centr,
+            sources_det_full,
+            peak_mask_full,
+            self.state.spikes_centr,
+            self.state.base_centr,
         )
 
         # Keep only the current batch data
@@ -951,10 +1081,10 @@ class AdaptDecomp:
 
         # Update source FIFO (keep at most source_fifo_batches * N rows)
         max_fifo = self.config.source_fifo_batches * N
-        if self.decomp.source_fifo is not None:
-            self.decomp.source_fifo = torch.cat([self.decomp.source_fifo, sources], dim=0)[-max_fifo:]
+        if self.state.source_fifo is not None:
+            self.state.source_fifo = torch.cat([self.state.source_fifo, sources], dim=0)[-max_fifo:]
         else:
-            self.decomp.source_fifo = sources[-max_fifo:]
+            self.state.source_fifo = sources[-max_fifo:]
 
         return spike_mask, peak_mask
 
@@ -987,40 +1117,41 @@ class AdaptDecomp:
         """
         # Update centroids using the trusted spikes only
         if self.config.adapt_sd:
-            self.decomp.spikes_centr, self.decomp.base_centr = (
-                update_centroids_from_peaks(
-                    sources, peak_mask, trusted_spike_mask,
-                    self.decomp.spikes_centr, self.decomp.base_centr,
-                    peak_power=self.config.spike_det_exp,
-                    centroid_momentum=self.config.centroid_momentum,
-                    min_spikes_for_centroid=1,
-                    min_base_peaks_for_centroid=1,
-                    use_abs_for_detection=True,
-                    eps=self.config.eps,
-                )
+            self.state.spikes_centr, self.state.base_centr = update_centroids_from_peaks(
+                sources,
+                peak_mask,
+                trusted_spike_mask,
+                self.state.spikes_centr,
+                self.state.base_centr,
+                peak_power=self.config.spike_det_exp,
+                centroid_momentum=self.config.centroid_momentum,
+                min_spikes_for_centroid=1,
+                min_base_peaks_for_centroid=1,
+                use_abs_for_detection=True,
+                eps=self.config.eps,
             )
 
         # Diagnostics
         if self.config.debug:
             idx = batch_idx.item() if hasattr(batch_idx, "item") else batch_idx
             d = self.diagnostics.setdefault(idx, {})
-            sep_t   = self.decomp.spikes_centr - self.decomp.base_centr
-            sep_cal = self.decomp.spikes_centr_cal - self.decomp.base_centr_cal
-            d.update({
-                "base_centroids": self.decomp.base_centr.clone(),
-                "spike_centroids": self.decomp.spikes_centr.clone(),
-                "base_centroids_cal": self.decomp.base_centr_cal.clone(),
-                "spike_centroids_cal": self.decomp.spikes_centr_cal.clone(),
-                "centroid_drift": (
-                    self.decomp.spikes_centr - self.decomp.spikes_centr_cal
-                ).abs().mean(),
-                "centroid_separation": (
-                    sep_t / sep_cal.clamp_min(self.config.eps) - 1.0
-                ) ** 2,
-                "peak_counts_before": peak_mask.sum(dim=0),
-                "peak_counts_after": spike_mask.sum(dim=0),
-                "outlier_spike_counts": (spike_mask & ~trusted_spike_mask).sum(dim=0),
-            })
+            sep_t = self.state.spikes_centr - self.state.base_centr
+            sep_cal = self.state.spikes_centr_cal - self.state.base_centr_cal
+            d.update(
+                {
+                    "base_centroids": self.state.base_centr.clone(),
+                    "spike_centroids": self.state.spikes_centr.clone(),
+                    "base_centroids_cal": self.state.base_centr_cal.clone(),
+                    "spike_centroids_cal": self.state.spikes_centr_cal.clone(),
+                    "centroid_drift": (self.state.spikes_centr - self.state.spikes_centr_cal)
+                    .abs()
+                    .mean(),
+                    "centroid_separation": (sep_t / sep_cal.clamp_min(self.config.eps) - 1.0) ** 2,
+                    "peak_counts_before": peak_mask.sum(dim=0),
+                    "peak_counts_after": spike_mask.sum(dim=0),
+                    "outlier_spike_counts": (spike_mask & ~trusted_spike_mask).sum(dim=0),
+                }
+            )
 
     # ------------------------------------------------------------------
     # Separation vectors
@@ -1028,7 +1159,10 @@ class AdaptDecomp:
 
     @torch.no_grad()
     def _update_sep_vectors(
-        self, Z: torch.Tensor, sources: torch.Tensor, spike_mask: torch.Tensor,
+        self,
+        Z: torch.Tensor,
+        sources: torch.Tensor,
+        spike_mask: torch.Tensor,
         batch_idx: Union[int, torch.Tensor],
     ) -> None:
         """Per-batch separation-vector step: update decomp.sep_vectors and log diagnostics.
@@ -1058,12 +1192,14 @@ class AdaptDecomp:
         """
 
         if self.config.adapt_sv:
-            sv_curr = self.decomp.sep_vectors
+            sv_curr = self.state.sep_vectors
             sources_curr = sources
             first_sv_diag = None
             # Define clipping region and norm
-            eff_max_rel_delta_sv = self.config.safety_clip_multiplier_sv * self.config.sv_learning_rate
-            ema_gradnorm_sv_batch = self.decomp.ema_gradnorm_sv   # carried over from last batch
+            eff_max_rel_delta_sv = (
+                self.config.safety_clip_multiplier_sv * self.config.sv_learning_rate
+            )
+            ema_gradnorm_sv_batch = self.state.ema_gradnorm_sv  # carried over from last batch
 
             # Apply update for requested epochs
             for it in range(self.config.sv_epochs):
@@ -1071,12 +1207,12 @@ class AdaptDecomp:
                     sv=sv_curr,
                     Z=Z,
                     sources=sources_curr,
-                    kappa_cal=self.decomp.contrast_calib_mean,
+                    kappa_cal=self.state.contrast_calib_mean,
                     spike_mask=spike_mask,
                     max_rel_delta_sv=eff_max_rel_delta_sv,
                     contrast_scope=self.config.contrast_scope,
                     eps=self.config.eps,
-                    sigma_kappa_cal=getattr(self.decomp, "contrast_calib_std", None),
+                    sigma_kappa_cal=getattr(self.state, "contrast_calib_std", None),
                     lr_sv=self.config.sv_learning_rate,
                     lr_mode=self.config.lr_mode,
                     ema_gradnorm_sv=ema_gradnorm_sv_batch,
@@ -1087,20 +1223,20 @@ class AdaptDecomp:
                 if first_sv_diag is None:
                     first_sv_diag = sv_diag
                     ema_gradnorm_sv_batch = sv_diag["ema_gradnorm_sv"]
-                    self.decomp.ema_gradnorm_sv = ema_gradnorm_sv_batch
+                    self.state.ema_gradnorm_sv = ema_gradnorm_sv_batch
+
+                # Check for convergence (before sv_curr is overwritten)
+                delta_rel = torch.linalg.norm(sv_new - sv_curr) / (
+                    torch.linalg.norm(sv_curr) + self.config.eps
+                )
 
                 # Update separation vectors and sources
                 sv_curr = sv_new
                 sources_curr = Z @ sv_curr.T
 
-                # Check for convergence
-                delta_rel = (
-                    torch.linalg.norm(sv_new - sv_curr)
-                    / (torch.linalg.norm(sv_curr) + self.config.eps)
-                )
                 if delta_rel < self.config.sv_tol:
                     break
-            self.decomp.sep_vectors = sv_curr
+            self.state.sep_vectors = sv_curr
         else:
             # Still compute contrast for loss tracking even when not adapting
             sv_diag = self._compute_sv_diag(sources, spike_mask)
@@ -1109,26 +1245,26 @@ class AdaptDecomp:
         # --- Store losses ---
         if self.config.compute_loss:
             sv_err = sv_diag["contrast_error"]
-            self.sv_loss.append(sv_err ** 2)
+            self.sv_loss.append(sv_err**2)
 
         # --- Debug diagnostics ---
         if self.config.debug:
             idx = batch_idx.item() if hasattr(batch_idx, "item") else batch_idx
             d = self.diagnostics.setdefault(idx, {})
-            d.update({
-                **sv_diag,
-                "kappa_cal": self.decomp.contrast_calib_mean.clone(),
-            })
+            d.update(
+                {
+                    **sv_diag,
+                    "kappa_cal": self.state.contrast_calib_mean.clone(),
+                }
+            )
             if "delta_sv_raw_norm" in first_sv_diag:
                 # Override the last-iteration values **sv_diag contributed above;
                 # see the "First sub-iteration only" comment above for why.
-                d["delta_sv_norm"]     = first_sv_diag["delta_sv_norm"]
+                d["delta_sv_norm"] = first_sv_diag["delta_sv_norm"]
                 d["delta_sv_raw_norm"] = first_sv_diag["delta_sv_raw_norm"]
 
     @torch.no_grad()
-    def _compute_sv_diag(
-        self, sources: torch.Tensor, spike_mask: torch.Tensor
-    ) -> dict:
+    def _compute_sv_diag(self, sources: torch.Tensor, spike_mask: torch.Tensor) -> dict:
         """Compute contrast error for loss tracking when adapt_sv is False.
 
         Args:
@@ -1139,18 +1275,20 @@ class AdaptDecomp:
             dict: kappa, contrast_error, spike_counts, active; all shape (M,).
         """
         kappa, e_sv, active, spike_counts = compute_contrast_error(
-            sources, spike_mask, self.decomp.contrast_calib_mean,
+            sources,
+            spike_mask,
+            self.state.contrast_calib_mean,
             self.config.contrast_scope,
-            getattr(self.decomp, "contrast_calib_std", None),
+            getattr(self.state, "contrast_calib_std", None),
             self.config.eps,
         )
         _nan = torch.tensor(float("nan"), device=sources.device, dtype=sources.dtype)
         _fallback = torch.full_like(e_sv, -3.0)
         return {
-            "kappa":          torch.where(active, kappa,  _nan),
-            "contrast_error": torch.where(active, e_sv,   _fallback),
-            "spike_counts":   spike_counts,
-            "active":         active,
+            "kappa": torch.where(active, kappa, _nan),
+            "contrast_error": torch.where(active, e_sv, _fallback),
+            "spike_counts": spike_counts,
+            "active": active,
         }
 
     # ------------------------------------------------------------------
@@ -1207,7 +1345,9 @@ class AdaptDecomp:
         self.spikes = self._cat_list(self._spikes_accum, (0, self.units), dtype=torch.int32)
         self.sources = self._cat_list(self._sources_accum, (0, self.units), dtype=torch.float32)
         if self.config.compute_loss:
-            self.wh_loss = torch.tensor(self.wh_loss, dtype=torch.float32, device=self.config.device)
+            self.wh_loss = torch.tensor(
+                self.wh_loss, dtype=torch.float32, device=self.config.device
+            )
             self.sv_loss = self._stack_list(self.sv_loss, (0, self.units))
             self.wh_trace = self._stack_list(self.wh_trace, (0,))
         self.time_wh_ms = torch.tensor(self.time_wh_ms, dtype=torch.float32)
@@ -1251,23 +1391,26 @@ class AdaptDecomp:
     def _compute_losses(self) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Aggregate wh_loss/sv_loss into guarded per-run scalars.
 
-        The single canonical scores for a run; adaptation/optimize.py's
-        Optuna objectives and scripts/run.py's wandb logging both read
-        these directly.
+        The single canonical scores for a run; adaptation/optimize/'s
+        Optuna objectives and the adapt-decomp command's wandb logging
+        both read these directly.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: wh_loss_total
-            (median(wh_loss)), sv_loss_total (median(sv_loss.nansum(dim=1)) --
-            summed across units per batch, then medianed across batches), and
-            total_loss (their sum); each 1e10 if wh_loss has any NaN or
-            the wh_trace/trace_cal ratio indicates whitening diverged.
+            (median(wh_loss)), sv_loss_total (sv_loss reduced across units
+            per batch -- nansum, or nanmean when config.sv_loss_reduction is
+            "mean" so it doesn't scale with the unit count -- then medianed
+            across batches), and total_loss (their sum); each 1e10 if
+            wh_loss has any NaN or the wh_trace/trace_cal ratio indicates
+            whitening diverged.
         """
-        trace_ratio = (self.wh_trace / self.decomp.trace_cal).median()
+        trace_ratio = (self.wh_trace / self.state.trace_cal).median()
         if torch.any(torch.isnan(self.wh_loss)) or not (0.1 < trace_ratio.item() < 50.0):
             invalid = torch.tensor(1e10, device=self.config.device)
             return invalid, invalid, invalid
         wh_loss_total = self.wh_loss.median()
-        sv_loss_total = self.sv_loss.nansum(dim=1).median()
+        reduce_units = torch.nanmean if self.config.sv_loss_reduction == "mean" else torch.nansum
+        sv_loss_total = reduce_units(self.sv_loss, dim=1).median()
         return wh_loss_total, sv_loss_total, wh_loss_total + sv_loss_total
 
     def _format_outputs(self) -> AdaptationResult:
@@ -1325,21 +1468,35 @@ class AdaptDecomp:
             result.diagnostics = self.diagnostics
         if hasattr(self, "gt_matched_indices"):
             result.gt_matched_indices = self.gt_matched_indices
+        if hasattr(self, "calib_config"):
+            result.calib_config = copy(self.calib_config)
+        result.config = copy(self.config)
         return result
+
 
 # ---------------------------------------------------------------------------
 # Config reconciliation
 # ---------------------------------------------------------------------------
 
-# Fields with identical names on both CBSSConfig and AdaptConfig that must
+# Fields with identical names on both DecompositionConfig and AdaptConfig that must
 # agree for a calibration to be tracked correctly online; see
 # from_calibration()/reconcile_with_calib_config() below.
-_SHARED_CBSS_ADAPT_FIELDS = (
-    "ext_fact", "ext_mode", "spike_det_exp",
-    "fs", "lowcut", "highcut", "filter_order",
-    "powerline", "powerline_freq",
-    "notch_width_hz", "notch_n_harmonics", "notch_order",
-    "ch_mask", "ch_map", "replace_bad_channels",
+_SHARED_CALIB_ADAPT_FIELDS = (
+    "ext_fact",
+    "ext_mode",
+    "spike_det_exp",
+    "fs",
+    "lowcut",
+    "highcut",
+    "filter_order",
+    "powerline",
+    "powerline_freq",
+    "notch_width_hz",
+    "notch_n_harmonics",
+    "notch_order",
+    "ch_mask",
+    "ch_map",
+    "replace_bad_channels",
 )
 
 
@@ -1348,9 +1505,10 @@ class SharedCalibFields:
     """The subset of calibration config that online adaptation must agree with.
 
     Same 15 field names/types as AdaptConfig's own; see
-    _SHARED_CBSS_ADAPT_FIELDS. Lets reconcile_with_calib_config() work from
-    any calibration source, not just a CBSSConfig.
+    _SHARED_CALIB_ADAPT_FIELDS. Lets reconcile_with_calib_config() work from
+    any calibration source, not just a DecompositionConfig.
     """
+
     ext_fact: int
     ext_mode: Literal["block", "toeplitz"]
     spike_det_exp: float
@@ -1368,20 +1526,22 @@ class SharedCalibFields:
     replace_bad_channels: bool
 
     @classmethod
-    def from_cbss_config(cls, cbss_config: CBSSConfig) -> "SharedCalibFields":
-        """Extract this wrapper's fields from a real CBSSConfig.
+    def from_config(cls, calib_config: DecompositionConfig) -> "SharedCalibFields":
+        """Extract this wrapper's fields from a calibration config.
 
         Args:
-            cbss_config (CBSSConfig): Calibration config to read from.
+            calib_config (DecompositionConfig): Calibration config to read from.
 
         Returns:
             SharedCalibFields: This calibration's shared-field values.
         """
-        return cls(**{field: getattr(cbss_config, field) for field in _SHARED_CBSS_ADAPT_FIELDS})
+        return cls(**{field: getattr(calib_config, field) for field in _SHARED_CALIB_ADAPT_FIELDS})
+
+    from_cbss_config = from_config  # deprecated name
 
 
 def _fields_differ(adapt_val: Any, cbss_val: Any) -> bool:
-    """Compare one shared field's adapt_config/cbss_config values, array-safe.
+    """Compare one shared field's adapt_config/calib_config values, array-safe.
 
     Plain != raises ValueError ("truth value of an array is ambiguous") when
     either side is an np.ndarray (ch_mask/ch_map); use np.array_equal for
@@ -1401,8 +1561,10 @@ def _fields_differ(adapt_val: Any, cbss_val: Any) -> bool:
     return adapt_val != cbss_val
 
 
-def reconcile_with_calib_config(adapt_config: AdaptConfig, shared: SharedCalibFields) -> AdaptConfig:
-    """Copy adapt_config, overwriting any of _SHARED_CBSS_ADAPT_FIELDS that
+def reconcile_with_calib_config(
+    adapt_config: AdaptConfig, shared: SharedCalibFields
+) -> AdaptConfig:
+    """Copy adapt_config, overwriting any of _SHARED_CALIB_ADAPT_FIELDS that
     disagree with shared: the calibration's own values, treated as ground truth.
 
     Never mutates the caller's adapt_config in place. Warns once (not once per
@@ -1420,7 +1582,7 @@ def reconcile_with_calib_config(adapt_config: AdaptConfig, shared: SharedCalibFi
     """
     adapt_config = copy(adapt_config)
     changed = []
-    for field in _SHARED_CBSS_ADAPT_FIELDS:
+    for field in _SHARED_CALIB_ADAPT_FIELDS:
         cbss_val, adapt_val = getattr(shared, field), getattr(adapt_config, field)
         if _fields_differ(adapt_val, cbss_val):
             changed.append((field, adapt_val, cbss_val))
@@ -1428,10 +1590,11 @@ def reconcile_with_calib_config(adapt_config: AdaptConfig, shared: SharedCalibFi
     if changed:
         lines = "\n".join(f"  {f}: {old!r} -> {new!r}" for f, old, new in changed)
         warnings.warn(
-            f"adapt_config disagreed with cbss_config on {len(changed)} shared field(s); "
-            f"cbss_config is treated as ground truth and these were overwritten:\n{lines}\n"
+            f"adapt_config disagreed with calib_config on {len(changed)} shared field(s); "
+            f"calib_config is treated as ground truth and these were overwritten:\n{lines}\n"
             "Update how you construct AdaptConfig to match self.config to silence this.",
-            UserWarning, stacklevel=3,
+            UserWarning,
+            stacklevel=3,
         )
     return adapt_config
 
@@ -1439,6 +1602,73 @@ def reconcile_with_calib_config(adapt_config: AdaptConfig, shared: SharedCalibFi
 # ---------------------------------------------------------------------------
 # Module-level utilities
 # ---------------------------------------------------------------------------
+
+
+def _renamed_kwarg(calib_config: Any, cbss_config: Any) -> Any:
+    """Resolve calib_config and its deprecated alias cbss_config.
+
+    Args:
+        calib_config (Any): The value passed as calib_config.
+        cbss_config (Any): The value passed as the deprecated cbss_config.
+
+    Returns:
+        Any: calib_config, or cbss_config (with a FutureWarning) when only it is set.
+
+    Raises:
+        TypeError: If both are set.
+    """
+    if cbss_config is None:
+        return calib_config
+    if calib_config is not None:
+        raise TypeError("Pass calib_config only; cbss_config is its deprecated alias.")
+    warnings.warn("cbss_config is deprecated; pass calib_config.", FutureWarning, stacklevel=3)
+    return cbss_config
+
+
+def _calib_bounds(calib_indices: Union[slice, np.ndarray], n_samples: int) -> Tuple[int, int]:
+    """Resolve a contiguous calibration window into its [a, b) sample bounds.
+
+    Args:
+        calib_indices (Union[slice, np.ndarray]): A slice, an integer index
+            array, or a boolean mask over n_samples samples.
+        n_samples (int): Length of the recording calib_indices indexes.
+
+    Raises:
+        ValueError: If calib_indices selects no samples or is not contiguous.
+
+    Returns:
+        Tuple[int, int]: a, the first calibration sample; b, one past the last.
+    """
+    idx = np.arange(n_samples)[calib_indices]
+    if idx.size == 0 or np.any(np.diff(idx) != 1):
+        raise ValueError("calib_indices must select a non-empty, contiguous window.")
+    return int(idx[0]), int(idx[-1]) + 1
+
+
+def _check_adapt_window(adapt_start: int, adapt_end: Optional[int], n_samples: int) -> int:
+    """Check that [adapt_start, adapt_end) selects samples of an EMG with n_samples samples.
+
+    Args:
+        adapt_start (int): First adapted sample.
+        adapt_end (Optional[int]): One past the last adapted sample, or None for the end.
+        n_samples (int): Samples of the EMG.
+
+    Raises:
+        ValueError: If adapt_start is not an integer or the window selects no samples.
+
+    Returns:
+        int: adapt_end resolved to a sample count, at most n_samples.
+    """
+    end = n_samples if adapt_end is None else min(int(adapt_end), n_samples)
+    if not isinstance(adapt_start, (int, np.integer)) or isinstance(adapt_start, bool):
+        raise ValueError(f"adapt_start must be a sample index, got {adapt_start!r}.")
+    if not 0 <= adapt_start < end:
+        raise ValueError(
+            f"adapt_start={adapt_start} and adapt_end={adapt_end} select no samples of an EMG "
+            f"with {n_samples}."
+        )
+    return end
+
 
 def _to_numpy(x: Union[np.ndarray, torch.Tensor]) -> np.ndarray:
     """Convert a torch.Tensor or array-like to a CPU numpy array.
