@@ -15,9 +15,9 @@ abstract: >-
   Python package to decompose high-density EMG into motor unit firings during dynamic
   contractions in real time: convolutive blind source separation calibration, online
   adaptation of the decomposition, and hyperparameter optimisation.
-version: 1.0.0
+version: 2.0.0
 doi: 10.5281/zenodo.22902494
-date-released: 2026-09-22
+date-released: 2026-12-24
 license: MIT
 url: "https://imendezguerra.github.io/adapt_decomp/"
 repository-code: "https://github.com/imendezguerra/adapt_decomp"

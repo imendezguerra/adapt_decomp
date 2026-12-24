@@ -16,7 +16,7 @@ it was given, reliable or not. Select the units before adapting (see
 from adapt_decomp import AdaptDecomp
 from adapt_decomp.adaptation import AdaptConfig
 
-adapt_config = AdaptConfig.from_preset("muniverse")
+adapt_config = AdaptConfig.from_preset("benchmarks")
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
 result = adapter.process_data(emg, adapt_start=5 * 2048)  # after a 5 s calibration window
 ```
@@ -102,7 +102,7 @@ inspect or save the calibration before adapting. From the shell, it is
 
 | Preset | Tuned on | `wh_learning_rate` | `sv_learning_rate` | `centroid_momentum` |
 |---|---|---|---|---|
-| `muniverse` | The [FDSI benchmark](../benchmarks/fdsi.md)'s search pool (simulated, 100 channels) | 3.6e-2 | 5.3e-3 | 0.7 |
+| `benchmarks` | The [FDSI benchmark](../benchmarks/fdsi.md)'s search pool (simulated, 100 channels) | 3.6e-2 | 5.3e-3 | 0.7 |
 | `neuromotion` | The NeuroMotion simulation of the [paper example](../notebooks/original_tutorial/adaptive_emg_decomp_dyn_example.ipynb) (320 channels) | 7e-3 | 3e-3 | 0.8 |
 | `wrist` | The paper's experimental recordings, electrodes on the wrist | 1e-3 | 5e-4 | 0.8 |
 | `forearm` | The paper's experimental recordings, electrodes on the forearm | 2e-3 | 5e-4 | 0.8 |

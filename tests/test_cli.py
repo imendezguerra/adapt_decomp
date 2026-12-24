@@ -51,7 +51,7 @@ def test_decompose_then_process_data_from_the_calibration_end(tmp_path, files, s
     invoke(
         "process_data", files["emg"],
         "--calibration", tmp_path / "calib" / "calibration.h5",
-        "--preset", "muniverse", "--adapt_start", n_cal, "--adapt_end", n_cal + 1000,
+        "--preset", "benchmarks", "--adapt_start", n_cal, "--adapt_end", n_cal + 1000,
         "--out", tmp_path / "adapted.h5",
     )  # fmt: skip
     adapted = AdaptationResult.load(tmp_path / "adapted.h5")
@@ -69,7 +69,7 @@ def test_calibrate_and_process_covers_the_recording_and_saves_no_ground_truth(
 ):
     invoke(
         "calibrate_and_process", files["emg"], "--calib_config", files["calib_config"],
-        "--calib_end", synthetic_recording.n_cal, "--gt", files["gt"], "--preset", "muniverse",
+        "--calib_end", synthetic_recording.n_cal, "--gt", files["gt"], "--preset", "benchmarks",
         "--out_dir", tmp_path / "out",
     )  # fmt: skip
     adapted = AdaptationResult.load(tmp_path / "out" / "adapted.h5")
@@ -157,7 +157,7 @@ def pool_config(tmp_path, files, synthetic_recording):
 @pytest.mark.slow
 def test_optimize_adapt_decomp_writes_the_best_config(tmp_path, pool_config):
     result = invoke(
-        "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "muniverse",
+        "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "benchmarks",
         "--n_trials", 2, "--objectives", "wh_loss",
         "--objectives", "sv_loss", "--best_result_path", tmp_path / "search",
     )  # fmt: skip
@@ -196,7 +196,7 @@ def test_optimize_adapt_decomp_logs_every_trial_to_wandb(tmp_path, pool_config, 
     fake = FakeWandb({})
     monkeypatch.setitem(sys.modules, "wandb", fake)
     invoke(
-        "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "muniverse",
+        "optimize_adapt_decomp", "--data_config", pool_config, "--preset", "benchmarks",
         "--n_trials", 2, "--best_result_path", tmp_path / "search",
         "--wandb_project", "test",
     )  # fmt: skip
@@ -212,7 +212,7 @@ def test_wandb_sweep_adapts_the_pool_with_the_chosen_parameters(tmp_path, pool_c
     sweep_config.write_text("sweep_counts: 2\nmethod: random\n")
     invoke(
         "wandb_sweep", "--data_config", pool_config, "--sweep_config", sweep_config,
-        "--preset", "muniverse", "--wandb_project", "test",
+        "--preset", "benchmarks", "--wandb_project", "test",
     )  # fmt: skip
     assert fake.runs == 2
     assert {"synthetic/wh_loss", "synthetic/roa", "sv_loss"} <= set(fake.summary)

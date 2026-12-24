@@ -83,9 +83,9 @@ class AdaptConfig(_LegacyConfig):
         save_params (bool): Whether to write the adapted parameters of every batch to
             the HDF5 file given as save_path.
         wh_learning_rate (float): Step size of the whitening update. NeuroMotion: 7e-3 |
-            Wrist: 1e-3 | Forearm: 2e-3 | MUniverse: 3.6e-2.
+            Wrist: 1e-3 | Forearm: 2e-3 | Benchmarks: 3.6e-2.
         sv_learning_rate (float): Step size of the separation-vector update.
-            NeuroMotion: 3e-3 | Wrist: 5e-4 | Forearm: 5e-4 | MUniverse: 5.3e-3.
+            NeuroMotion: 3e-3 | Wrist: 5e-4 | Forearm: 5e-4 | Benchmarks: 5.3e-3.
         lr_mode (Literal["fixed", "rel_error"]): "fixed" takes a plain step of the
             learning rate along the gradient (the 1.0 behaviour); "rel_error" scales a
             unit-norm step by the normalised error, so it shrinks as the error does.
@@ -106,7 +106,7 @@ class AdaptConfig(_LegacyConfig):
         spike_det_exp (float): Power the source is raised to before peak detection.
         centroid_momentum (float): Momentum of the spike and baseline centroid updates,
             from 0 (follow each batch) to 1 (never move). NeuroMotion, Wrist, Forearm:
-            0.8 | MUniverse: 0.7.
+            0.8 | Benchmarks: 0.7.
         shrinkage (float): Tikhonov shrinkage added to the whitening FIFO covariance.
         eps (float): Numerical stability floor.
         safety_clip_multiplier_wh (float): Caps the relative size of each whitening
@@ -270,7 +270,7 @@ class AdaptConfig(_LegacyConfig):
         """Load one of the configs shipped with the package.
 
         Args:
-            name (str): Preset name, one of PRESETS: "muniverse" (tuned on the FDSI
+            name (str): Preset name, one of PRESETS: "benchmarks" (tuned on the FDSI
                 benchmark pool), "neuromotion" (the NeuroMotion simulation of the
                 tutorial), "wrist" and "forearm" (the experimental recordings of the
                 JNE 2024 paper, with the electrodes on the wrist or the forearm), or
@@ -288,7 +288,7 @@ class AdaptConfig(_LegacyConfig):
 
 
 # Configs shipped with the package, in adaptation/presets/<name>.yaml
-PRESETS = ("muniverse", "neuromotion", "wrist", "forearm", "fixed")
+PRESETS = ("benchmarks", "neuromotion", "wrist", "forearm", "fixed")
 
 
 def preset_path(name: str) -> Path:

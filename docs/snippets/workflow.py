@@ -56,7 +56,7 @@ from adapt_decomp import AdaptDecomp, DecompositionResult
 from adapt_decomp.adaptation import AdaptConfig
 
 calibration = DecompositionResult.load(OUT / "calibration.h5")
-adapt_config = AdaptConfig.from_preset("muniverse")  # tuned on the FDSI benchmark
+adapt_config = AdaptConfig.from_preset("benchmarks")  # tuned on the FDSI benchmark
 adapt_config.device = "cpu"
 
 adapter = AdaptDecomp.from_calibration(calibration=calibration, adapt_config=adapt_config)
@@ -83,7 +83,7 @@ adapted_full, calibration_full = AdaptDecomp.calibrate_and_process(
     timestamps=np.arange(emg.shape[0]) / FS,
     calib_indices=slice(0, CAL_END),
     calib_config=one_call_cbss_config,
-    adapt_config=AdaptConfig.from_preset("muniverse"),
+    adapt_config=AdaptConfig.from_preset("benchmarks"),
 )
 print(adapted_full.spikes.shape)  # the whole recording, as above
 # --8<-- [end:one-call]

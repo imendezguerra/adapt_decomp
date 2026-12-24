@@ -10,7 +10,7 @@ from adapt_decomp.adaptation import AdaptConfig
 from adapt_decomp.adaptation.optimize import front_mask, optimize_adapt_decomp
 
 OUT = Path("data/fdsi_example/outputs/docs-example")
-base_config = AdaptConfig.from_preset("muniverse")
+base_config = AdaptConfig.from_preset("benchmarks")
 base_config.device = "cpu"
 
 # --8<-- [start:pool]

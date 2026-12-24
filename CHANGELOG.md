@@ -7,14 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-24
+
 The main changes since 1.0.0 are a second calibration method (SCD), a single hyperparameter
 search, an installable package with its own command line, and a documentation site. Calibrations
 and tuned settings change on purpose, so results differ from 1.0.0: see
 [Results that change](#results-that-change) and [Upgrading from 1.0.0](#upgrading-from-100).
 
 On the [FDSI benchmark](https://imendezguerra.github.io/adapt_decomp/benchmarks/fdsi/4_results/)
-(100 recordings), the `muniverse` settings track units with a rate of agreement (RoA) of
-83.98 ± 27.16 (97.66) %, against 79.62 ± 27.36 (95.37) % for the best 1.0.0 settings tuned without
+(100 recordings), the `benchmarks` settings track units with a rate of agreement (RoA) of
+83.98 ± 27.16 (97.67) %, against 79.62 ± 27.36 (95.37) % for the best 1.0.0 settings tuned without
 ground truth: mean ± standard deviation (median) over the 754 units both versions found.
 
 ### Added
@@ -30,7 +32,7 @@ ground truth: mean ± standard deviation (median) over the 754 units both versio
 - **Adapting from any sample**: `adapt_start` and `adapt_end` in `process_data`,
   `calibrate_and_process`, their commands and each recording of a search pool. The calibration is
   applied as it is up to `adapt_start`, and the adaptation continues from those samples.
-- **Presets**: `AdaptConfig.from_preset("muniverse")`, also `"neuromotion"`, `"wrist"`,
+- **Presets**: `AdaptConfig.from_preset("benchmarks")`, also `"neuromotion"`, `"wrist"`,
   `"forearm"` and `"fixed"`, now installed with the package.
 - **Command line**: `adapt-decomp`, with `decompose`, `process_data`, `calibrate_and_process`,
   `optimize_adapt_decomp`, `wandb_sweep` and `data`, which downloads the datasets. The
@@ -62,9 +64,9 @@ ground truth: mean ± standard deviation (median) over the 754 units both versio
 - **The first adapted batches detect spikes with the sources that come before them**, from the
   calibration or from the samples before `adapt_start`. In 1.0.0 they started with none.
 - **The presets are retuned.** `centroid_momentum` is 0.8 in `neuromotion`, `wrist` and `forearm`
-  (was 0.95). `muniverse` takes the benchmark's new tuning: `wh_learning_rate` 3.6e-2 (was
-  4.7e-4), `sv_learning_rate` 5.3e-3 (was 1.0e-3), `centroid_momentum` 0.7 (was 0.95) and
-  `wh_sv_coupling` off (was on).
+  (was 0.95). `benchmarks` (`default_muniverse.yaml` in 1.0.0) takes the benchmark's new
+  tuning: `wh_learning_rate` 3.6e-2 (was 4.7e-4), `sv_learning_rate` 5.3e-3 (was 1.0e-3),
+  `centroid_momentum` 0.7 (was 0.95) and `wh_sv_coupling` off (was on).
 - **`sv_loss_total` is averaged over units**, not summed, so each recording of a pool weighs the
   same. `sv_loss_reduction="sum"` restores the 1.0.0 values.
 - **Searches suggest different trials**: the default sampler is a multivariate TPE, and `n_jobs`

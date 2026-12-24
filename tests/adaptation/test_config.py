@@ -55,7 +55,7 @@ def test_fixed_preset_switches_every_adaptation_off():
 
 
 def test_unknown_preset_raises_with_the_valid_names():
-    with pytest.raises(ValueError, match="muniverse"):
+    with pytest.raises(ValueError, match="benchmarks"):
         AdaptConfig.from_preset("not_a_preset")
 
 

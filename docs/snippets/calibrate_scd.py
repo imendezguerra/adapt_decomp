@@ -39,7 +39,7 @@ from adapt_decomp import AdaptDecomp
 from adapt_decomp.adaptation import AdaptConfig
 
 calibration = calibration.select_unsupervised(native_roa_th=0.9)  # drop peel-off-dependent units
-adapt_config = AdaptConfig.from_preset("muniverse")
+adapt_config = AdaptConfig.from_preset("benchmarks")
 adapt_config.device = "cpu"
 adapted = AdaptDecomp.from_calibration(calibration, adapt_config=adapt_config).process_data(
     emg, adapt_start=CAL_END

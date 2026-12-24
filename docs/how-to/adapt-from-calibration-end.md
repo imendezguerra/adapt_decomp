@@ -8,7 +8,7 @@ calibration is applied as it is up to there, so the result covers the whole reco
 --8<-- "workflow.py:adapt"
 ```
 
-The `muniverse` preset holds hyperparameters tuned on this dataset (see the
+The `benchmarks` preset holds hyperparameters tuned on this dataset (see the
 [presets](../guide/adaptation.md#presets)); see
 [Tune hyperparameters](tune-hyperparameters.md) to choose your own.
 

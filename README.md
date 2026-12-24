@@ -86,7 +86,7 @@ emg = load_emg(  # (samples, channels)
 calib_end = 5 * 2048  # calibrate on the first 5 s, at 2048 Hz
 
 calibration = CBSS(CBSSConfig(fs=2048)).decompose(emg[:calib_end])
-adapter = AdaptDecomp.from_calibration(calibration, adapt_config=AdaptConfig.from_preset("muniverse"))
+adapter = AdaptDecomp.from_calibration(calibration, adapt_config=AdaptConfig.from_preset("benchmarks"))
 result = adapter.process_data(emg, adapt_start=calib_end)
 
 print(result.spikes.shape)  # (samples, motor units), as result.sources

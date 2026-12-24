@@ -25,7 +25,7 @@ docker run --rm -v "${PWD}/data:/work/data" ghcr.io/imendezguerra/adapt-decomp:2
   calibrate_and_process \
   data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
   --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
-  --calib_end 10240 --preset muniverse --out_dir data/fdsi_example/outputs/container
+  --calib_end 10240 --preset benchmarks --out_dir data/fdsi_example/outputs/container
 ```
 
 - **Linux:** add `--user "$(id -u):$(id -g)"` after `--rm`, so that you own the files it writes.

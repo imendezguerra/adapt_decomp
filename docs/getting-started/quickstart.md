@@ -71,7 +71,7 @@ share the settings or reuse them, as step 6 does from the shell.
 ## 5. Adapt
 
 `from_calibration` builds the [adaptation](../guide/adaptation.md) from the calibration, with
-the `muniverse` preset, tuned on this dataset. `process_data` applies the calibration as it is up
+the `benchmarks` preset, tuned on this dataset. `process_data` applies the calibration as it is up
 to `adapt_start`, the end of its window, then adapts the rest, 100 ms at a time.
 
 ```python
@@ -102,7 +102,7 @@ From the shell, the [command line](../how-to/use-the-command-line.md) does the s
 adapt-decomp calibrate_and_process data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
   --calib_end 10240 --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
   --calib_config data/fdsi_example/outputs/docs-example/calibration_config.yaml \
-  --preset muniverse --out_dir data/fdsi_example/outputs/cli
+  --preset benchmarks --out_dir data/fdsi_example/outputs/cli
 ```
 
 ## 7. Compare with no adaptation
@@ -128,7 +128,7 @@ adapted: RoA 98.92 ± 0.78 (99.22) %
 ```
 
 As the wrist moves, the motor unit action potentials of the fixed calibration drift away from those observed during the calibration. Adaptation aims to correct this batch by batch. The [benchmark results](../benchmarks/fdsi/4_results.ipynb) show the same comparison over 100
-recordings, and with tuned hyperparameters. This recording is one of the three the `muniverse`
+recordings, and with tuned hyperparameters. This recording is one of the three the `benchmarks`
 preset was tuned on, so its score is not a held-out result; the benchmark reports those separately.
 
 ## Next

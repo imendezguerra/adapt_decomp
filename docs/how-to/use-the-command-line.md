@@ -83,7 +83,7 @@ share or log it, into `--out_dir`.
 ```sh
 adapt-decomp process_data $EMG \
   --calibration data/fdsi_example/outputs/cli/calibration.h5 \
-  --preset muniverse --adapt_start 10240 \
+  --preset benchmarks --adapt_start 10240 \
   --out data/fdsi_example/outputs/cli/adapted.h5
 ```
 
@@ -96,7 +96,7 @@ time (see [Process online](process-online.md)).
 ## Both at once: `calibrate_and_process`
 
 ```sh
-adapt-decomp calibrate_and_process $EMG --calib_end 10240 --gt $GT --preset muniverse \
+adapt-decomp calibrate_and_process $EMG --calib_end 10240 --gt $GT --preset benchmarks \
   --out_dir data/fdsi_example/outputs/cli-one-call
 ```
 
@@ -116,7 +116,7 @@ Save the list of recordings to tune on as `pool.yaml`:
 
 ```sh
 adapt-decomp optimize_adapt_decomp \
-  --data_config pool.yaml --preset muniverse --n_trials 20 \
+  --data_config pool.yaml --preset benchmarks --n_trials 20 \
   --best_result_path data/fdsi_example/outputs/cli-search
 ```
 
@@ -150,7 +150,7 @@ instead of Optuna:
 ```sh
 adapt-decomp wandb_sweep \
   --data_config pool.yaml --sweep_config sweep_wandb.yaml \
-  --preset muniverse --wandb_project adapt_decomp
+  --preset benchmarks --wandb_project adapt_decomp
 ```
 
 [`sweep_wandb.yaml`](https://github.com/imendezguerra/adapt_decomp/blob/main/configs/sweep_configs/sweep_wandb.yaml)

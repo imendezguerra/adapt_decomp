@@ -14,7 +14,7 @@ from adapt_decomp.adaptation.optimize import optimize_adapt_decomp
 result = optimize_adapt_decomp(
     pool=pool,
     objectives="sv_loss",
-    base_config=AdaptConfig.from_preset("muniverse"),
+    base_config=AdaptConfig.from_preset("benchmarks"),
     n_trials=50,
 )
 result.best_config.to_yaml("tuned_config.yaml")
@@ -115,7 +115,7 @@ Every other field comes from `base_config`. To search more fields, extend the sp
 `low + step`, ..., `high`.
 
 To start a search from known parameter sets (e.g. a previous search's winner), pass
-`initial_params=[{"wh_learning_rate": 0.036, "sv_learning_rate": 0.0053, "centroid_momentum": 0.9}]`.
+`initial_params=[{"wh_learning_rate": 0.036, "sv_learning_rate": 0.0053, "centroid_momentum": 0.7}]`.
 They run first, in order, as the first start-up trials, so the sampler draws that many fewer
 random ones. Each set gives every parameter of the space, inside its range.
 

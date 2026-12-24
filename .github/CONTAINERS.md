@@ -67,7 +67,7 @@ the options, Windows and Apptainer. To run the example on your own build, with t
 docker run --rm -v "${PWD}/data:/work/data" adapt-decomp:dev calibrate_and_process \
   data/fdsi_example/data/sub-01/noisy/sub-01_FDSI_triangular-ramp40s_snr30dB_emg.npz \
   --gt data/fdsi_example/data/sub-01/clean/sub-01_FDSI_triangular-ramp40s_spikes.npz \
-  --calib_end 10240 --preset muniverse --out_dir data/fdsi_example/outputs/container
+  --calib_end 10240 --preset benchmarks --out_dir data/fdsi_example/outputs/container
 ```
 
 Linux: add `--user "$(id -u):$(id -g)"` after `--rm`.
