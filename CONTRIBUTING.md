@@ -199,6 +199,7 @@ branch cancels the run still in progress.
 | **Minimum deps** | Python 3.10 with the oldest supported versions from `ci/constraints-min.txt`, on all three OSes | Code that silently needs a newer dependency than `pyproject.toml` claims |
 | **Build** | Builds the sdist and wheel, runs `twine check --strict`, installs the wheel in a clean environment and loads every preset | Packaging mistakes: missing files, broken metadata, a README PyPI cannot render |
 | **Pinned environment** | Creates `environment.yaml` with micromamba on all three OSes, runs the fast tests and the reproducibility test | Changes in results across OSes; a pin that no longer resolves |
+| **All checks passed** | Waits for the other jobs and fails if any failed or was cancelled | Nothing itself: it is the one check the `main` ruleset requires to merge a PR |
 
 Jobs run in parallel, and one failing job does not cancel the others.
 

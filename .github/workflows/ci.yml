@@ -158,3 +158,13 @@ jobs:
         with:
           name: repro-fingerprint-${{ matrix.os }}
           path: repro-output/
+
+  # One stable check for the `main` ruleset to require, whatever the matrix
+  all-checks:
+    name: All checks passed
+    if: always()
+    needs: [lint, test, minimum-deps, build, pinned-env]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

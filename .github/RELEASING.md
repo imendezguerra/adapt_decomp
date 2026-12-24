@@ -200,6 +200,16 @@ outputs. When a release changes the benchmark's results:
    profile, open *Packages → adapt-decomp → Package settings* and change its visibility to
    public, which can't be undone. Don't create the package by pushing an image by hand first: the
    workflow may then have no write access to it.
+7. **Protect `main`:** once a PR has run CI (the check only appears after its first run), go to
+   *Settings → Rules → Rulesets → New branch ruleset*:
+    - name `main`, enforcement **Active**, target *Include default branch*;
+    - **Restrict deletions** and **Block force pushes**;
+    - **Require a pull request before merging**, with 0 required approvals (GitHub doesn't let
+      you approve your own PR, so CI is the gate);
+    - **Require status checks to pass**: add `All checks passed` (the last job of `ci.yml`,
+      which fails if any other job does) and tick *Require branches to be up to date before
+      merging*;
+    - leave the bypass list empty, or add yourself *For pull requests only*.
 
 ## Maintenance
 
